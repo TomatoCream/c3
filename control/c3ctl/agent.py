@@ -26,6 +26,21 @@ from . import inventory
 from .proto import Conn
 
 
+# Counted per worker in perf mode "stat". The AMD Zen 4 fill-source events say
+# where each cache-line fill came from: another CCD's cache (near_cache) or DRAM.
+STAT_EVENTS = [
+    "cycles:u",
+    "instructions:u",
+    "cache-misses:u",
+    "L1-dcache-load-misses:u",
+    "dTLB-load-misses:u",
+    "ls_any_fills_from_sys.local_l2:u",
+    "ls_any_fills_from_sys.local_ccx:u",
+    "ls_any_fills_from_sys.near_cache:u",
+    "ls_any_fills_from_sys.dram_io_all:u",
+]
+
+
 class Proc:
     """A child process whose stdout lines are read by a background thread."""
 
@@ -180,6 +195,7 @@ class Agent:
             argv = [str(self.bin_dir / "c3_worker"), "--out", str(self.run_dir)]
             for k, v in w["args"].items():
                 argv += [f"--{k}", str(v)]
+            argv = self._perf_wrap(w.get("perf_wrap", "off"), name) + argv
             p = Proc(name, argv, self.run_dir / "logs" / f"{name}.stderr")
             self.workers.append(p)
             started.append(p)
@@ -187,6 +203,33 @@ class Agent:
             line = p.wait_for("READY", deadline)
             ready[p.name] = line[len("READY "):]
         return {"stage": stage, "ready": ready}
+
+    def _perf_wrap(self, mode: str, name: str) -> list[str]:
+        """Prefix that runs a worker under perf (user space only, so it works
+        with kernel.perf_event_paranoid = 2)."""
+        if mode not in ("stat", "record"):
+            return []
+        assert self.run_dir is not None
+        out = self.run_dir / "perf"
+        out.mkdir(exist_ok=True)
+        if mode == "stat":
+            return ["perf", "stat", "-x,", "-o", str(out / f"{name}.stat.csv"), "-e", ",".join(STAT_EVENTS), "--"]
+        return [
+            # -m 16: small buffers, so several workers fit in kernel.perf_event_mlock_kb (516 KB)
+            "perf", "record", "-m", "16", "-e", "cycles:u", "-F", "4999", "-g", "--user-callchains",
+            "-o", str(out / f"{name}.perf.data"), "--",
+        ]
+
+    def _perf_reports(self) -> None:
+        """Turns perf.data files into text reports that travel with the results."""
+        assert self.run_dir is not None
+        for data in sorted((self.run_dir / "perf").glob("*.perf.data")):
+            txt = data.with_suffix("").with_suffix(".report.txt")
+            with open(txt, "w") as fh:
+                subprocess.run(
+                    ["perf", "report", "--stdio", "--no-children", "--percent-limit", "0.5", "-i", str(data)],
+                    stdout=fh, stderr=subprocess.DEVNULL, timeout=120,
+                )
 
     def cmd_start(
         self, start_rt_ns: int, warmup_ns: int, measure_ns: int, timeout_s: float, **_: Any
@@ -213,6 +256,8 @@ class Agent:
                     p.p.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     pass
+        if (self.run_dir / "perf").exists():
+            self._perf_reports()
         if self.driver:  # stop the driver now so its log is complete in the bundle
             self.driver.stop(signal.SIGINT, 5.0)
             self.driver = None

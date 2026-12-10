@@ -78,6 +78,7 @@ def cmd_mem(a: argparse.Namespace) -> None:
                          "--size", "1G", "--placement", placement, "--reps", reps],
                     )
                 )
+    jobs.append(("chunk", [bench, "chunk", "--cpu", str(cpu), "--size", "64M" if a.quick else "256M", "--reps", reps]))
     jobs.append(("shmwrite", [bench, "shmwrite", "--cpu", str(cpu), "--size", "64M" if a.quick else "256M", "--reps", reps]))
 
     header = None

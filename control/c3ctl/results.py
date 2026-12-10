@@ -87,6 +87,10 @@ def finalize_run(
             out.write(f"{lo},{hi},{c}\n")
 
     headline = headline_numbers(summaries, buckets, total, ts_files)
+    stats = perf_stat(raw)
+    if stats:
+        record["perf_stat"] = stats
+        headline.update(perf_stat_headline(stats, summaries))
     record["headline"] = headline
     (run_dir / "run.json").write_text(json.dumps(record, indent=2, default=str))
     return headline
@@ -184,3 +188,48 @@ def write_runs_csv(sweep_dir: Path) -> Path:
         w.writeheader()
         w.writerows(rows)
     return path
+
+
+def perf_stat(raw: Path) -> dict[str, dict[str, float | None]]:
+    """worker -> event -> count, from `perf stat -x,` files (None = not supported)."""
+    out: dict[str, dict[str, float | None]] = {}
+    for f in sorted(raw.glob("*/perf/*.stat.csv")):
+        worker = f.name.split(".")[0]
+        ev: dict[str, float | None] = {}
+        for line in f.read_text().splitlines():
+            parts = line.split(",")
+            if len(parts) < 3 or line.startswith("#"):
+                continue
+            name = parts[2].removesuffix(":u")
+            try:
+                ev[name] = float(parts[0])
+            except ValueError:
+                ev[name] = None
+        out[worker] = ev
+    return out
+
+
+def perf_stat_headline(stats: dict[str, dict[str, float | None]], summaries: list[dict[str, Any]]) -> dict[str, float]:
+    """Per role, per message: where cache lines came from (whole process lifetime)."""
+    msgs: dict[str, float] = defaultdict(float)
+    for s in summaries:
+        for st in s.get("streams", []):
+            msgs[s["role"]] += st["msgs"]
+    totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for worker, ev in stats.items():
+        role = "writer" if worker.startswith("writer") else "reader"
+        for k, v in ev.items():
+            if v is not None:
+                totals[role][k] += v
+    out: dict[str, float] = {}
+    for role, ev in totals.items():
+        if not msgs[role]:
+            continue
+        for k, short in (
+            ("ls_any_fills_from_sys.near_cache", "fills_other_ccd"),
+            ("ls_any_fills_from_sys.local_ccx", "fills_same_ccd"),
+            ("ls_any_fills_from_sys.dram_io_all", "fills_dram"),
+        ):
+            if k in ev:
+                out[f"{role}_{short}_per_msg"] = ev[k] / msgs[role]
+    return out

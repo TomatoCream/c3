@@ -236,6 +236,13 @@ Same buffer and size; swap only the method. Time the first touch (page faults) s
 - [ ] =rep stosb= / =rep movsb=
 - [ ] =pwrite= on the shm fd (syscall path, for comparison)
 - [ ] Multi-threaded versions of the best two methods
+*** Chunk size (=c3_membench chunk=)
+Copy 256 MiB into a shm segment, =chunk= bytes per call, chunk = 256 B ... 64 MiB, with
+=memcpy=, AVX-512, AVX-512 non-temporal and =rep movsb=. Two patterns:
+- =copy=: from a big DRAM buffer; shows per-call overhead at small chunks.
+- =stage=: a producer fills a chunk-sized scratch buffer, then copies it in; small chunks stay in L1/L2.
+First look (64 MiB, n1n1): non-temporal copy is slow at 1 KiB chunks (one store fence per chunk,
+~7.7 GB/s) and ~2x =memcpy= from 32 KiB up (~21 GB/s vs ~11-15 GB/s).
 The winner here becomes the copy routine inside the =shm= medium.
 
 ** DONE Phase 3: Control plane, local only
@@ -314,8 +321,22 @@ Placement names gain a host part, e.g. =writer@n1n1:ccd0, reader@t1n1:any=.
 - Socket buffers, MTU, interrupt coalescing (=ethtool -C=), IRQ affinity vs. pinned cores,
   busy polling (=SO_BUSY_POLL=). Kernel bypass (AF_XDP, DPDK) is out of scope for now.
 
-** TODO Phase 7: Find the bottleneck
+** NEXT Phase 7: Find the bottleneck
 Use the perf modes below on runs whose numbers look wrong or interesting.
+*** DONE Why the =shm= ring loses ~2/3 of its throughput across CCDs (=sweeps/perf-cross-ccd.toml=)
+1 x 1, 64 B, max rate. Same CCD: shm 69 M/s, aeron_ipc 64 M/s. Cross CCD: shm 23 M/s, aeron_ipc 60 M/s.
+| Run              | reader fills from other CCD / msg | writer IPC | reader p50 |
+|------------------+-----------------------------------+------------+------------|
+| shm, cross       |                              2.95 |       0.38 | 271 ns     |
+| aeron_ipc, cross |                             0.006 |       2.66 | 1.2 ms     |
+Our reader keeps up with the writer, so it polls the very line being written and the line
+ping-pongs between CCDs (~3 transfers per message); the writer stalls on getting its lines back.
+Aeron's reader runs ~1.2 ms behind at max rate (its 16 MiB term buffer fills up), so it reads
+finished lines that the prefetcher streams in. Same trade-off as queueing: throughput vs latency.
+Ideas to try: writer publishes in batches; reader polls less eagerly (spin on =write_seq=, read a
+batch); reader updates its cursor every K messages.
+*** TODO Remaining
+- [ ] =perf c2c= needs =kernel.perf_event_paranoid= <= 0 (Nix config); =stat= and =record= work at 2.
 
 * Results and plots
 Grafana-style plots, built in marimo from files the workers write.
@@ -361,8 +382,8 @@ and the headline numbers come only from runs with =off= or =counters=.
 |------------+----------------------------------------------------------------------+-----------+---------|
 | =off=      | nothing                                                              | none      | headline numbers |
 | =counters= | in-process =perf_event_open= counting; read deltas every interval into =timeseries.csv= | very low  | default; counters on the same time axis as latency |
-| =stat=     | agent wraps each worker in =perf stat= (or a broader event list)     | low       | whole-run totals, AMD metric groups (=perf stat -M=) |
-| =record=   | =perf record -g= on selected workers -> flame graphs                 | medium-high | where do the cycles go? |
+| =stat=     | agent wraps each worker in =perf stat=, user space; includes AMD fill-source events (=ls_any_fills_from_sys.near_cache= = line came from the other CCD) | low | whole-process totals; =runs.csv= gets fills per message |
+| =record=   | =perf record -g --user-callchains -m 16=; the agent adds =perf report= text next to =perf.data= | medium-high | where do the cycles go? |
 | =c2c=      | =perf c2c record=                                                    | high      | cache-line ping-pong / false sharing in the =shm= medium |
 | =sched=    | =perf sched= / =perf trace=                                         | high      | wakeups, migrations, futex / eventfd modes |
 Check once that =counters= mode really is cheap: run the same scenario with =off= and =counters= and compare.
@@ -413,4 +434,5 @@ results/    run output (git-ignored)
 | 2026-12-11 | Controller + agent in Python (stdlib); workers in C++       | Not on the hot path; same language as the notebooks |
 | 2026-12-11 | Aeron through its C API, not the C++ client library         | nixpkgs builds the C++ client with libstdc++; this project uses libc++ |
 | 2026-12-11 | Our own log-linear histogram instead of the HdrHistogram library | No extra dependency; CSV buckets merge easily in Python |
-| 2026-12-11 | Implemented perf modes so far: =off=, =counters=            | The others wait for Phase 7 |
+| 2026-12-11 | Implemented perf modes: =off=, =counters=, =stat=, =record= | =c2c= and =sched= need a lower =perf_event_paranoid= |
+| 2026-12-11 | Repo published: github.com/TomatoCream/c3 (public)          | User's request |

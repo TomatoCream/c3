@@ -188,6 +188,8 @@ class Controller:
                 }
                 for j in range(n)
             ]
+            for w in writers + readers:
+                w["perf_wrap"] = p["perf"]
             record["workers"] = writers + readers
             touched = True
             if is_aeron:
@@ -245,7 +247,8 @@ class Controller:
             "rate": rate,
             "interval-ms": int(p["interval_ms"]),
             "drain-timeout-ms": int(p["drain_timeout_ms"]),
-            "perf": p["perf"],
+            # counters: inside the worker; stat / record: the agent wraps the worker in perf
+            "perf": "counters" if p["perf"] == "counters" else "off",
         }
         if p["medium"] == "shm":
             args["policy"] = p["policy"]

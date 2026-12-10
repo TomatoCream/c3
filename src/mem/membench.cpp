@@ -4,6 +4,7 @@
 //   c3_membench lat     --cpu C [--sizes LIST] [--order random|seq] [--pages thp|4k]
 //   c3_membench scale   --cpus LIST [--size BYTES] [--kernel read|write|nt_write] --placement NAME
 //   c3_membench shmwrite --cpu C [--size BYTES] [--create LIST] [--methods LIST]
+//   c3_membench chunk   --cpu C [--size BYTES] [--chunks LIST] [--methods LIST] [--patterns copy,stage]
 //   c3_membench quick   --cpu C          (inventory self-test, prints JSON)
 //
 // Every mode prints CSV to stdout:
@@ -510,6 +511,90 @@ void mode_shmwrite() {
   }
 }
 
+// ---------- chunk: how the chunk size of a copy into shm matters ----------
+// Moves `size` bytes into a shm segment, `chunk` bytes per call.
+//   pattern copy  : source is a big buffer in DRAM; per-call overhead shows at
+//                   small chunks.
+//   pattern stage : a producer fills a chunk-sized scratch buffer, then copies
+//                   it into shm. Small chunks stay in L1/L2; large ones spill.
+void c_memcpy(uint8_t *d, const uint8_t *s, size_t n) { std::memcpy(d, s, n); }
+void c_avx512(uint8_t *d, const uint8_t *s, size_t n) { k_copy(d, s, n); }
+void c_avx512_nt(uint8_t *d, const uint8_t *s, size_t n) {
+#ifdef __AVX512F__
+  for (size_t i = 0; i + 256 <= n; i += 256) {
+    __m512i a = _mm512_load_si512(s + i), b = _mm512_load_si512(s + i + 64),
+            c = _mm512_load_si512(s + i + 128), e = _mm512_load_si512(s + i + 192);
+    _mm512_stream_si512(reinterpret_cast<__m512i *>(d + i), a);
+    _mm512_stream_si512(reinterpret_cast<__m512i *>(d + i + 64), b);
+    _mm512_stream_si512(reinterpret_cast<__m512i *>(d + i + 128), c);
+    _mm512_stream_si512(reinterpret_cast<__m512i *>(d + i + 192), e);
+  }
+  _mm_sfence();
+#else
+  std::memcpy(d, s, n);
+#endif
+}
+void c_rep_movsb(uint8_t *d, const uint8_t *s, size_t n) {
+  asm volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
+}
+
+const std::map<std::string, void (*)(uint8_t *, const uint8_t *, size_t)> kCopyMethods = {
+    {"memcpy", c_memcpy},
+    {"avx512", c_avx512},
+    {"avx512_nt", c_avx512_nt},
+    {"rep_movsb", c_rep_movsb},
+};
+
+void mode_chunk() {
+  pin_to_cpu(std::stoi(arg("cpu", "-1")));
+  const size_t size = parse_size(arg("size", "256M")) & ~size_t(4095);
+  const int reps = std::stoi(arg("reps", "5"));
+  std::vector<size_t> chunks;
+  for (auto &c : split(arg("chunks", "256,1K,4K,16K,32K,64K,256K,1M,4M,16M,64M")))
+    chunks.push_back(parse_size(c));
+  std::string all;
+  for (auto &[k, _] : kCopyMethods)
+    all += k + ",";
+  const auto methods = split(arg("methods", all));
+  const auto patterns = split(arg("patterns", "copy,stage"));
+
+  Region dst = make_region("shm_open", size, true);
+  std::memset(dst.p, 0, size);
+  Buffer src(size);
+  print_header();
+  for (const auto &pattern : patterns)
+    for (const auto &m : methods) {
+      auto copy = kCopyMethods.at(m);
+      for (size_t chunk : chunks) {
+        if (chunk > size || chunk % 256)
+          continue;
+        Buffer scratch(chunk);
+        std::vector<double> secs;
+        if (pattern == "copy")
+          secs = time_reps(
+              [&] {
+                for (size_t off = 0; off + chunk <= size; off += chunk)
+                  copy(dst.p + off, src.p + off, chunk);
+                clobber_memory();
+              },
+              reps);
+        else
+          secs = time_reps(
+              [&] {
+                for (size_t off = 0; off + chunk <= size; off += chunk) {
+                  k_write(scratch.p, chunk); // the producer writes its chunk
+                  copy(dst.p + off, scratch.p, chunk);
+                }
+                clobber_memory();
+              },
+              reps);
+        print_row("chunk_" + pattern, m, chunk, 1, "shm_open", "4k", "GB/s",
+                  stats_of(to_gbps(secs, double(size))));
+      }
+    }
+  dst.release();
+}
+
 // ---------- quick (inventory self-test) ----------
 void mode_quick() {
   pin_to_cpu(std::stoi(arg("cpu", "-1")));
@@ -543,7 +628,7 @@ void mode_quick() {
 
 int main(int argc, char **argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: c3_membench bw|lat|scale|shmwrite|quick [--key value]...\n");
+    std::fprintf(stderr, "usage: c3_membench bw|lat|scale|shmwrite|chunk|quick [--key value]...\n");
     return 2;
   }
   const std::string mode = argv[1];
@@ -558,6 +643,8 @@ int main(int argc, char **argv) {
       c3::mode_scale();
     else if (mode == "shmwrite")
       c3::mode_shmwrite();
+    else if (mode == "chunk")
+      c3::mode_chunk();
     else if (mode == "quick")
       c3::mode_quick();
     else
