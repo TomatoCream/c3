@@ -82,11 +82,19 @@ ReaderResult read_all(const std::string &name, int idx, uint64_t total,
 }
 
 void run_ring(shm::Policy policy, uint64_t total, size_t msg_size, int readers,
-              std::vector<ReaderResult> &out) {
-  const std::string name = "/c3-test-" + std::to_string(getpid()) + "-" +
-                           std::to_string(int(policy));
+              std::vector<ReaderResult> &out, shm::Commit commit = shm::Commit::Slot,
+              uint32_t batch = 1, uint64_t align = 64) {
+  static int n = 0;
+  const std::string name = "/c3-test-" + std::to_string(getpid()) + "-" + std::to_string(n++);
   shm::Publisher pub;
-  pub.init(name, msg_size, 1024, policy);
+  shm::Config c;
+  c.msg_size = msg_size;
+  c.slot_count = 1024;
+  c.slot_align = align;
+  c.policy = policy;
+  c.commit = commit;
+  c.batch = batch;
+  pub.init(name, c);
   std::atomic<int> ready{0};
   out.assign(size_t(readers), {});
   std::vector<std::thread> ts;
@@ -103,6 +111,7 @@ void run_ring(shm::Policy policy, uint64_t total, size_t msg_size, int readers,
            fill_message(d, msg_size, total, 0, 0, kFlagEnd);
          }) != PubResult::Ok) {
   }
+  pub.flush();
   for (auto &t : ts)
     t.join();
 }
@@ -129,11 +138,30 @@ void test_ring_overwrite_never_tears() {
   }
 }
 
+void test_ring_variants() {
+  // Every commit mode x alignment: block is lossless, overwrite never tears.
+  for (auto commit : {shm::Commit::Slot, shm::Commit::Batch})
+    for (uint64_t align : {16ull, 32ull, 64ull, 128ull, 256ull})
+      for (uint32_t batch : {1u, 7u, 64u}) {
+        if (commit == shm::Commit::Slot && batch != 1)
+          continue;
+        std::vector<ReaderResult> rs;
+        const uint64_t total = 300'000;
+        run_ring(shm::Policy::Block, total, 40, 2, rs, commit, batch, align);
+        for (auto &r : rs)
+          CHECK(r.msgs == total && r.lost == 0 && r.corrupt == 0);
+        run_ring(shm::Policy::Overwrite, total, 200, 2, rs, commit, batch, align);
+        for (auto &r : rs)
+          CHECK(r.corrupt == 0 && r.msgs > 0 && r.msgs + r.lost <= total);
+      }
+}
+
 int main() {
   test_histogram_buckets();
   test_histogram_percentiles();
   test_ring_block_is_lossless();
   test_ring_overwrite_never_tears();
+  test_ring_variants();
   std::puts("test_core: all passed");
   return 0;
 }

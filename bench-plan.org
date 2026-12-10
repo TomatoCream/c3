@@ -259,6 +259,14 @@ Code: =src/media/shm_ring.hpp=.
 *** Design
 - Ring layout: a header with the writer's sequence number on its own 64 B line, then slots.
   Each reader keeps its own cursor in a padded 64 B line (no false sharing).
+- Slot size = 16 B header + message, rounded up to =slot_align= (sweep key; 16, 32, 64, 128, ...).
+  Below 64 several small messages share a cache line; 128 keeps neighbours out of the
+  adjacent-line prefetcher's pair.
+- Hand-off (=commit=, sweep key):
+  - =slot=: a version per slot; the reader polls the next slot. One cache-line hand-off per message.
+  - =batch=: the writer fills =batch= slots, then publishes them with one store to =write_seq=;
+    it also publishes early whenever it has nothing more to send. The reader polls =write_seq=,
+    reads everything up to it, and updates its cursor once per poll.
 - Slow reader policy, both implemented and selectable:
   - *overwrite*: the writer never waits; readers detect being lapped with a per-slot sequence number (seqlock style). Lowest latency, can lose messages.
   - *block*: the writer waits for the slowest reader. Lossless; matches Aeron's behaviour.
@@ -335,8 +343,41 @@ Aeron's reader runs ~1.2 ms behind at max rate (its 16 MiB term buffer fills up)
 finished lines that the prefetcher streams in. Same trade-off as queueing: throughput vs latency.
 Ideas to try: writer publishes in batches; reader polls less eagerly (spin on =write_seq=, read a
 batch); reader updates its cursor every K messages.
+*** DONE Batching and slot size (=sweeps/shm-chunking.toml=)
+1 x 1, 64 B, block policy, max rate, M msgs/s (reader p50):
+| Ring setting         | Same CCD     | Cross CCD           |
+|----------------------+--------------+---------------------|
+| slot, align 64       | 67.5 (60 µs) | 22.6 (283 ns)       |
+| slot, align 32       | 67.5         | 19.1                |
+| batch 8, align 64    | 67.5         | 28.0 (403 ns)       |
+| batch 64, align 64   | 67.6         | 41.8 (1.5 µs)       |
+| batch 64, align 32   | 68.7         | *50.9* (1.2 µs)     |
+| aeron_ipc            | 60.0 (1.2 ms)| 56.9 (1.06 ms)      |
+Batching recovers most of the cross-CCD loss at ~1 µs latency instead of Aeron's ~1 ms.
+At 100k msgs/s all settings are within a few ns at p50 (~55-60 ns same CCD, ~95 ns cross).
+Same-CCD max rate stays ~68 M/s for every setting: the writer is the limit there.
 *** TODO Remaining
 - [ ] =perf c2c= needs =kernel.perf_event_paranoid= <= 0 (Nix config); =stat= and =record= work at 2.
+- [ ] Why the writer tops out at ~68 M/s on the same CCD (profile it).
+
+* Not implemented yet
+Everything in the phases above that is not marked DONE, collected in one place.
+- Memory (phases 1-2): code is done but the full run (=just mem=) has not been run yet;
+  copy kernel in thread scaling; multi-threaded write methods; =MAP_HUGETLB= (no huge pages
+  reserved) and THP on tmpfs (=huge=always= mount); the =-DC3_NATIVE=OFF= control build.
+- shm medium: wake-up by =futex= / =eventfd= (busy-poll only); variable message sizes
+  (one size per run); =read_mode = copy= exists but no sweep uses it yet.
+- Aeron: choosing =offer= vs =tryClaim= by hand (picked by message size); =SHARED= threading
+  and term-buffer length are supported but not swept yet.
+- Network (phase 6) beyond loopback: the controller places every worker on the first host;
+  no second host, multicast / MDC, plain TCP / UDP media, =iperf3= / =sockperf= baselines,
+  ping-pong (round-trip) latency mode, PTP clock offsets, per-interval NIC counters
+  (=ethtool -S=, =/proc/interrupts=, softnet, UDP drops), network tuning.
+- perf: =c2c= and =sched= modes (need a lower =perf_event_paranoid=).
+- Results: repeats are stored as separate runs; no aggregation (median / spread across
+  repeats) yet. CSV only, no Parquet. Temperatures are recorded but not plotted.
+- Inventory: RAM speed needs =just dimms= once; mid-sweep change detection only checks
+  governor, boost and THP.
 
 * Results and plots
 Grafana-style plots, built in marimo from files the workers write.
@@ -436,3 +477,4 @@ results/    run output (git-ignored)
 | 2026-12-11 | Our own log-linear histogram instead of the HdrHistogram library | No extra dependency; CSV buckets merge easily in Python |
 | 2026-12-11 | Implemented perf modes: =off=, =counters=, =stat=, =record= | =c2c= and =sched= need a lower =perf_event_paranoid= |
 | 2026-12-11 | Repo published: github.com/TomatoCream/c3 (public)          | User's request |
+| 2026-12-11 | shm ring gets =commit= (slot / batch), =batch=, =slot_align= knobs | User asked whether the 64 B hand-off can be bigger |

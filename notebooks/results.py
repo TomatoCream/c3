@@ -38,11 +38,15 @@ def _(ROOT, mo, pl, sweep_pick):
     runs = runs_all.filter(pl.col("status") == "ok")
     _bad = runs_all.filter(pl.col("status") != "ok")
     _cfg = [c for c in ("medium", "policy", "writers", "readers", "msg_size", "rate", "placement") if c in runs.columns]
+    _parts = [pl.col("medium")]
+    if "policy" in runs.columns:
+        _parts.append(pl.col("policy").fill_null(""))
+    if "batch" in runs.columns:
+        _parts.append(pl.when(pl.col("batch").is_not_null()).then(pl.lit("batch") + pl.col("batch").cast(pl.Utf8)).otherwise(pl.lit("")))
+    if "slot_align" in runs.columns:
+        _parts.append(pl.when(pl.col("slot_align").is_not_null()).then(pl.lit("align") + pl.col("slot_align").cast(pl.Utf8)).otherwise(pl.lit("")))
     runs = runs.with_columns(
-        pl.concat_str(
-            [pl.col("medium"), pl.col("policy").fill_null("")] if "policy" in runs.columns else [pl.col("medium")],
-            separator=" ",
-        ).str.strip_chars().alias("variant"),
+        pl.concat_str(_parts, separator=" ").str.replace_all(r"\s+", " ").str.strip_chars().alias("variant"),
         (pl.col("writers").cast(pl.Utf8) + "x" + pl.col("readers").cast(pl.Utf8)).alias("MxN"),
     )
     mo.vstack([

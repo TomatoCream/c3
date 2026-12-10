@@ -48,6 +48,9 @@ DEFAULTS: dict[str, Any] = {
     # shm
     "policy": "block",
     "ring_slots": 4096,
+    "commit": "slot",   # slot: hand off every message | batch: hand off `batch` at once
+    "batch": 1,
+    "slot_align": 64,   # bytes; 16/32 pack small messages into one cache line
     # aeron
     "threading": "dedicated",
     "idle": "noop",
@@ -58,7 +61,10 @@ DEFAULTS: dict[str, Any] = {
 }
 
 AERON_KEYS = {"threading", "idle", "term_length", "mtu", "socket_buf", "udp_port_base"}
-SHM_KEYS = {"policy", "ring_slots"}
+SHM_KEYS = {"policy", "ring_slots", "commit", "batch", "slot_align"}
+# Left out of a run's parameters while at these values, so run ids made before
+# the knob existed stay the same.
+SHM_IMPLICIT = {"commit": "slot", "slot_align": 64}
 
 
 def parse_size(v: Any) -> int:
@@ -120,6 +126,12 @@ def _relevant(params: dict[str, Any]) -> dict[str, Any]:
             out.pop(k, None)
     if m != "aeron_udp":
         out.pop("udp_port_base", None)
+    if m == "shm":
+        if out.get("commit", "slot") == "slot":
+            out.pop("batch", None)  # only means something in batch mode
+        for k, v in SHM_IMPLICIT.items():
+            if out.get(k) == v:
+                out.pop(k)
     return out
 
 

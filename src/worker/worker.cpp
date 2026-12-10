@@ -217,9 +217,14 @@ private:
       streams_.push_back(s);
       if (is_shm()) {
         shm_pub_ = std::make_unique<shm::Publisher>();
-        shm_pub_->init(shm::segment_name(run_id_, id_), msg_size_,
-                       uint64_t(a_.num("ring-slots", 4096)),
-                       shm::parse_policy(a_.str("policy", "block")));
+        shm::Config c;
+        c.msg_size = msg_size_;
+        c.slot_count = uint64_t(a_.num("ring-slots", 4096));
+        c.slot_align = uint64_t(a_.num("slot-align", 64));
+        c.policy = shm::parse_policy(a_.str("policy", "block"));
+        c.commit = shm::parse_commit(a_.str("commit", "slot"));
+        c.batch = uint32_t(a_.num("batch", 1));
+        shm_pub_->init(shm::segment_name(run_id_, id_), c);
       } else {
         aeron_pub_ = std::make_unique<aeron::Publisher>();
         aeron_pub_->init(aeron_client_, aeron_channel(id_), stream_id(id_), msg_size_);
@@ -328,6 +333,11 @@ private:
     return aeron_pub_->publish(msg_size_, fill);
   }
 
+  void flush() {
+    if (shm_pub_)
+      shm_pub_->flush();
+  }
+
   void run_writer() {
     StreamStats &s = streams_[0];
     const uint64_t period = rate_ ? uint64_t(clock_.hz() / double(rate_)) : 0;
@@ -342,12 +352,16 @@ private:
         if (is_aeron())
           aeron_client_.do_work();
       }
-      if (now >= meas_end_)
+      if (now >= meas_end_) {
+        flush();
         break;
+      }
       uint64_t stamp = now;
       if (period) {
-        if (now < next_send)
+        if (now < next_send) {
+          flush(); // nothing due: publish a partly filled batch now
           continue;
+        }
         stamp = next_send; // intended send time: avoids coordinated omission
       }
       const PubResult r = publish([&](uint8_t *d) {
@@ -378,8 +392,10 @@ private:
       const PubResult r = publish([&](uint8_t *d) {
         fill_message(d, msg_size_, seq, now, uint32_t(id_), kFlagEnd);
       });
-      if (r == PubResult::Ok)
+      if (r == PubResult::Ok) {
+        flush();
         break;
+      }
       if (now >= deadline) {
         end_sent_ = false;
         break;

@@ -253,6 +253,9 @@ class Controller:
         if p["medium"] == "shm":
             args["policy"] = p["policy"]
             args["ring-slots"] = int(p["ring_slots"])
+            args["commit"] = p.get("commit", "slot")
+            args["batch"] = int(p.get("batch", 1))
+            args["slot-align"] = int(p.get("slot_align", 64))
         else:
             args["aeron-dir"] = aeron_dir
             args["aeron-max-payload"] = int(p["mtu"]) - 32
@@ -313,6 +316,10 @@ def describe(p: dict[str, Any]) -> str:
     extra = ""
     if p["medium"] == "shm":
         extra = f" {p['policy']}"
+        if p.get("commit", "slot") == "batch":
+            extra += f" batch{p['batch']}"
+        if p.get("slot_align", 64) != 64:
+            extra += f" align{p['slot_align']}"
     elif p["medium"].startswith("aeron"):
         extra = f" {p['threading']}"
     return f"{p['medium']}{extra} {p['writers']}x{p['readers']} {p['msg_size']}B rate={p['rate']} {p['placement']}"
