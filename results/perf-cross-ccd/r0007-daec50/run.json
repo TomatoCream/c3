@@ -1,0 +1,185 @@
+{
+  "run_id": "r0007-daec50",
+  "sweep": "perf-cross-ccd",
+  "params": {
+    "duration_s": 3,
+    "warmup_s": 1,
+    "interval_ms": 100,
+    "drain_timeout_ms": 3000,
+    "perf": "record",
+    "read_mode": "checksum",
+    "subscribe": "all",
+    "rate": "max",
+    "msg_size": 64,
+    "placement": "cross_ccd",
+    "threading": "dedicated",
+    "idle": "noop",
+    "term_length": "16m",
+    "mtu": 1408,
+    "socket_buf": "2m",
+    "writers": 1,
+    "readers": 1,
+    "medium": "aeron_ipc",
+    "repeat": 0
+  },
+  "host_inventory": {
+    "n1n1": "64a8dc8c066aeda5"
+  },
+  "flags": [],
+  "started_at": 1796924628.8071465,
+  "placement": {
+    "host": "n1n1",
+    "writers": [
+      0
+    ],
+    "readers": [
+      8
+    ],
+    "driver": [
+      1,
+      2,
+      3
+    ],
+    "writer_ccd": [
+      0
+    ],
+    "reader_ccd": [
+      1
+    ]
+  },
+  "subscriptions": {
+    "0": [
+      0
+    ]
+  },
+  "workers": [
+    {
+      "role": "writer",
+      "id": 0,
+      "args": {
+        "run-id": "r0007-daec50",
+        "medium": "aeron_ipc",
+        "msg-size": 64,
+        "rate": 0,
+        "interval-ms": 100,
+        "drain-timeout-ms": 3000,
+        "perf": "off",
+        "aeron-dir": "/dev/shm/c3-aeron-r0007-daec50",
+        "aeron-max-payload": 1376,
+        "role": "writer",
+        "id": 0,
+        "cpu": 0
+      },
+      "perf_wrap": "record"
+    },
+    {
+      "role": "reader",
+      "id": 0,
+      "args": {
+        "run-id": "r0007-daec50",
+        "medium": "aeron_ipc",
+        "msg-size": 64,
+        "rate": 0,
+        "interval-ms": 100,
+        "drain-timeout-ms": 3000,
+        "perf": "off",
+        "aeron-dir": "/dev/shm/c3-aeron-r0007-daec50",
+        "aeron-max-payload": 1376,
+        "role": "reader",
+        "id": 0,
+        "cpu": 8,
+        "streams": "0",
+        "read-mode": "checksum"
+      },
+      "perf_wrap": "record"
+    }
+  ],
+  "driver": {
+    "env": {
+      "AERON_DIR": "/dev/shm/c3-aeron-r0007-daec50",
+      "AERON_DIR_DELETE_ON_START": "true",
+      "AERON_DIR_DELETE_ON_SHUTDOWN": "true",
+      "AERON_PRINT_CONFIGURATION": "true",
+      "AERON_TERM_BUFFER_SPARSE_FILE": "false",
+      "AERON_PERFORM_STORAGE_CHECKS": "false",
+      "AERON_IPC_TERM_BUFFER_LENGTH": "16777216",
+      "AERON_TERM_BUFFER_LENGTH": "16777216",
+      "AERON_MTU_LENGTH": "1408",
+      "AERON_IPC_MTU_LENGTH": "1408",
+      "AERON_SOCKET_SO_RCVBUF": "2097152",
+      "AERON_SOCKET_SO_SNDBUF": "2097152",
+      "AERON_THREADING_MODE": "DEDICATED",
+      "AERON_CONDUCTOR_IDLE_STRATEGY": "noop",
+      "AERON_SENDER_IDLE_STRATEGY": "noop",
+      "AERON_RECEIVER_IDLE_STRATEGY": "noop",
+      "AERON_CONDUCTOR_CPU_AFFINITY": "1",
+      "AERON_SENDER_CPU_AFFINITY": "2",
+      "AERON_RECEIVER_CPU_AFFINITY": "3"
+    },
+    "cpus": [
+      1,
+      2,
+      3
+    ]
+  },
+  "ready": {
+    "writer0": "{\"tsc_hz\":2495311861,\"perf_counters\":0}",
+    "reader0": "{\"tsc_hz\":2495311862,\"perf_counters\":0}"
+  },
+  "start_rt_ns": 1796924629599713601,
+  "worker_status": {
+    "writer0": "DONE ok",
+    "reader0": "DONE ok"
+  },
+  "host_state": {
+    "n1n1": {
+      "prepare": {
+        "time": 1796924628.808934,
+        "loadavg": "2.60 1.75 2.06 4/3920 55800",
+        "governor": "performance",
+        "boost": "1",
+        "thp": "[always] madvise never",
+        "cpu_mhz_min": 1480,
+        "cpu_mhz_max": 5413,
+        "temps_c": {
+          "Tccd1": 59.125,
+          "Tccd2": 66.5,
+          "Tctl": 89.75
+        }
+      },
+      "end": {
+        "time": 1796924633.803723,
+        "loadavg": "2.87 1.82 2.08 5/3923 55840",
+        "governor": "performance",
+        "boost": "1",
+        "thp": "[always] madvise never",
+        "cpu_mhz_min": 1480,
+        "cpu_mhz_max": 5019,
+        "temps_c": {
+          "Tccd1": 89.625,
+          "Tccd2": 54.625,
+          "Tctl": 90.625
+        }
+      }
+    }
+  },
+  "status": "ok",
+  "finished_at": 1796924634.186767,
+  "headline": {
+    "rx_msgs_per_s": 60353500.0,
+    "rx_gb_per_s": 3.86263,
+    "lost": 0.0,
+    "corrupt": 0.0,
+    "tx_msgs_per_s": 60369600.0,
+    "tx_gb_per_s": 3.86366,
+    "backpressure": 109648997.0,
+    "lat_count": 181060601,
+    "lat_mean": 1170950.0,
+    "lat_p50": 1179647,
+    "lat_p90": 1261567,
+    "lat_p99": 1359871,
+    "lat_p999": 1458175,
+    "lat_p9999": 1490943,
+    "lat_max": 1531682
+  }
+}

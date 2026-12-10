@@ -1,0 +1,23 @@
+# WebSocket (uWebSockets server, minimal client) over loopback TCP, up to 2x2.
+# ws_batch = messages corked into one write per reader.
+name = "uws-2x2"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31
+
+[defaults]
+duration_s = 3
+warmup_s = 1
+
+[matrix]
+medium    = ["uws"]
+writers   = [1, 2]
+readers   = [1, 2]
+msg_size  = [64, 1024]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+
+[medium.uws]
+ws_batch = [1, 64]

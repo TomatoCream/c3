@@ -70,6 +70,5 @@ Thumbs.db
 # Class files and temp files
 *.class
 
-# Benchmark output
-results/
+# Benchmark output is committed (results/); only caches are ignored
 __pycache__/

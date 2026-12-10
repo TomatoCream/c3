@@ -1,0 +1,10 @@
+driver: iwlwifi
+version: 7.3.6-cachyos-lto
+firmware-version: 89.d2579d43.0 ty-a0-gf-a0-89.uc
+expansion-rom-version: 
+bus-info: 0000:25:00.0
+supports-statistics: yes
+supports-test: no
+supports-eeprom-access: no
+supports-register-dump: no
+supports-priv-flags: no

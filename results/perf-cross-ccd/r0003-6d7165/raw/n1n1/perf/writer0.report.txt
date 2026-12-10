@@ -1,0 +1,59 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 20K of event 'cycles:u'
+# Event count (approx.): 21895011838
+#
+# Overhead  Command    Shared Object         Symbol                                      
+# ........  .........  ....................  ............................................
+#
+    86.03%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run()
+            |
+            ---c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     7.03%  c3_worker  libc.so.6             [.] __memset_avx512_unaligned_erms
+            |
+            ---__memset_avx512_unaligned_erms
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     3.76%  c3_worker  libc.so.6             [.] __memset_avx512_unaligned
+            |
+            ---__memset_avx512_unaligned
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     2.21%  c3_worker  [vdso]                [.] __vdso_clock_gettime
+            |
+            ---__vdso_clock_gettime
+               |          
+                --2.19%--clock_gettime@@GLIBC_2.17
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     0.85%  c3_worker  c3_worker             [.] memset@plt
+            |
+            ---memset@plt
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+
+
+#
+# (Tip: To analyze cache line scalability issues use perf c2c record ... ; perf c2c report)
+#

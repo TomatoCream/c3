@@ -1,0 +1,202 @@
+[
+  {
+    "run_id": "r0052-25f136",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 0,
+    "cpu": 2,
+    "cpu_at_end": 2,
+    "medium": "shm",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495312101,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "720dc30-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 101460544,
+        "bytes": 6493474816,
+        "msgs_per_s": 33820200.0,
+        "gb_per_s": 2.16449,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 101460544,
+        "lat_min": 10,
+        "lat_mean": 42729.4,
+        "lat_p50": 44031,
+        "lat_p90": 87039,
+        "lat_p99": 147455,
+        "lat_p999": 159743,
+        "lat_p9999": 163839,
+        "lat_max": 178174
+      },
+      {
+        "stream": 1,
+        "msgs": 101460478,
+        "bytes": 6493470592,
+        "msgs_per_s": 33820200.0,
+        "gb_per_s": 2.16449,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 101460478,
+        "lat_min": 10,
+        "lat_mean": 42545.1,
+        "lat_p50": 42495,
+        "lat_p90": 90111,
+        "lat_p99": 147455,
+        "lat_p999": 159743,
+        "lat_p9999": 163839,
+        "lat_max": 179165
+      }
+    ]
+  },
+  {
+    "run_id": "r0052-25f136",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 1,
+    "cpu": 3,
+    "cpu_at_end": 3,
+    "medium": "shm",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495312101,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "720dc30-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 101461568,
+        "bytes": 6493540352,
+        "msgs_per_s": 33820500.0,
+        "gb_per_s": 2.16451,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 101461568,
+        "lat_min": 10,
+        "lat_mean": 116694,
+        "lat_p50": 120831,
+        "lat_p90": 122879,
+        "lat_p99": 126975,
+        "lat_p999": 139263,
+        "lat_p9999": 143359,
+        "lat_max": 145993
+      },
+      {
+        "stream": 1,
+        "msgs": 101461566,
+        "bytes": 6493540224,
+        "msgs_per_s": 33820500.0,
+        "gb_per_s": 2.16451,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 101461566,
+        "lat_min": 0,
+        "lat_mean": 116637,
+        "lat_p50": 120831,
+        "lat_p90": 122879,
+        "lat_p99": 126975,
+        "lat_p999": 139263,
+        "lat_p9999": 143359,
+        "lat_max": 146023
+      }
+    ]
+  },
+  {
+    "run_id": "r0052-25f136",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 0,
+    "cpu": 0,
+    "cpu_at_end": 0,
+    "medium": "shm",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495310361,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "720dc30-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 101461477,
+        "bytes": 6493534528,
+        "msgs_per_s": 33820500.0,
+        "gb_per_s": 2.16451,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 76113201
+      }
+    ]
+  },
+  {
+    "run_id": "r0052-25f136",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 1,
+    "cpu": 1,
+    "cpu_at_end": 1,
+    "medium": "shm",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495312101,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "720dc30-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 1,
+        "msgs": 101461540,
+        "bytes": 6493538560,
+        "msgs_per_s": 33820500.0,
+        "gb_per_s": 2.16451,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 76333657
+      }
+    ]
+  }
+]

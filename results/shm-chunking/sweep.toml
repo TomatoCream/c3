@@ -1,0 +1,26 @@
+# How the shm ring hands messages over: per slot vs in batches, and how big a
+# slot is (alignment). 64 B messages, 1 writer x 1 reader, Aeron IPC as baseline.
+name = "shm-chunking"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31
+
+[defaults]
+duration_s = 3
+warmup_s = 1
+msg_size = 64
+writers = 1
+readers = 1
+
+[matrix]
+medium    = ["shm", "aeron_ipc"]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+
+[medium.shm]
+policy     = "block"
+commit     = ["slot", "batch"]
+batch      = [8, 64]              # messages per hand-off (batch mode only)
+slot_align = [32, 64, 128]        # 32: two messages per cache line; 128: one per line pair

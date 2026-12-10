@@ -20,7 +20,7 @@ just dimms                       # once per host, needs sudo: DIMM speeds for th
 | `control/c3ctl/` | controller, node agent, machine inventory (Python, stdlib only) |
 | `sweeps/` | sweep files |
 | `notebooks/results.py` | marimo notebook |
-| `results/` | output (git-ignored) |
+| `results/` | output, committed: one folder per sweep (`runs.csv`, `hosts/`, one folder per run) |
 
 Sweeps run one at a time per host; keep the machine otherwise idle while they run.
 

@@ -1,0 +1,663 @@
+{
+  "host": "n1n1",
+  "hash": "6206f3024c5740ca",
+  "stable": {
+    "identity": {
+      "hostname": "n1n1",
+      "board_vendor": "Shenzhen Meigao Electronic Equipment Co.,Ltd",
+      "board_name": "DRFXL",
+      "product_name": "MotherBoard Series",
+      "bios_vendor": "American Megatrends International, LLC.",
+      "bios_version": "1.09",
+      "bios_date": "09/29/2024"
+    },
+    "os": {
+      "os_release": "ANSI_COLOR=\"0;38;2;126;186;228\"\nBUG_REPORT_URL=\"https://github.com/NixOS/nixpkgs/issues\"\nBUILD_ID=\"26.11.20261001.c59305b\"\nCPE_NAME=\"cpe:/o:nixos:nixos:26.11\"\nDEFAULT_HOSTNAME=nixos\nDOCUMENTATION_URL=\"https://nixos.org/learn.html\"\nHOME_URL=\"https://nixos.org/\"\nID=nixos\nLOGO=\"nix-snowflake\"\nNAME=NixOS\nPRETTY_NAME=\"NixOS 26.11 (Zokor)\"\nSUPPORT_URL=\"https://nixos.org/community.html\"\nVENDOR_NAME=NixOS\nVENDOR_URL=\"https://nixos.org/\"\nVERSION=\"26.11 (Zokor)\"\nVERSION_CODENAME=zokor\nVERSION_ID=\"26.11\"",
+      "kernel": "7.3.6-cachyos-lto",
+      "uname": "Linux n1n1 7.3.6-cachyos-lto #1-NixOS SMP PREEMPT_DYNAMIC @315532800 x86_64 ",
+      "cmdline": "initrd=\\EFI\\nixos\\fv0rpsgmk5f310z225bd4s2c90zzba5i-initrd-linux-cachyos-latest-lto-zen4-7.3.6-initrd.efi init=/nix/store/maj9pan348f6kbikkrjllg9625mb9w0y-nixos-system-n1n1-26.11.20261001.c59305b/init amdgpu.gpu_recovery=1 amdgpu.deep_color=1 amdgpu.dc=1 amdgpu.dpm=1 drm.debug=0x06 amdgpu.debug_mask=0x200 root=fstab loglevel=4 lsm=landlock,yama,bpf",
+      "nixos": {
+        "current_system": "/nix/store/pvq3rgir5v1ina1n05bqhr2k283q36mq-nixos-system-n1n1-26.11.20261001.c59305b",
+        "nixos_version": "26.11.20261001.c59305b"
+      }
+    },
+    "cpu": {
+      "lscpu": {
+        "Architecture": "x86_64",
+        "CPU op-mode(s)": "32-bit, 64-bit",
+        "Address sizes": "48 bits physical, 48 bits virtual",
+        "Byte Order": "Little Endian",
+        "CPU(s)": "32",
+        "On-line CPU(s) list": "0-31",
+        "Vendor ID": "AuthenticAMD",
+        "Model name": "AMD Ryzen 9 7945HX with Radeon Graphics",
+        "CPU family": "25",
+        "Model": "97",
+        "Thread(s) per core": "2",
+        "Core(s) per socket": "16",
+        "Socket(s)": "1",
+        "Stepping": "2",
+        "Microcode version": "0xa601206",
+        "Frequency boost": "enabled",
+        "CPU max MHz": "5462.7109",
+        "CPU min MHz": "427.8030",
+        "BogoMIPS": "4990.57",
+        "Flags": "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl xtopology nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpuid_fault cpb cat_l3 cdp_l3 hw_pstate ssbd mba perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local user_shstk avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd cppc arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avic vgif x2avic v_spec_ctrl vnmi avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid overflow_recov succor smca fsrm flush_l1d amd_lbr_pmc_freeze",
+        "Virtualization": "AMD-V",
+        "L1d cache": "512 KiB (16 instances)",
+        "L1i cache": "512 KiB (16 instances)",
+        "L2 cache": "16 MiB (16 instances)",
+        "L3 cache": "64 MiB (2 instances)",
+        "NUMA node(s)": "1",
+        "NUMA node0 CPU(s)": "0-31",
+        "Vulnerability Gather data sampling": "Not affected",
+        "Vulnerability Ghostwrite": "Not affected",
+        "Vulnerability Indirect target selection": "Not affected",
+        "Vulnerability Itlb multihit": "Not affected",
+        "Vulnerability L1tf": "Not affected",
+        "Vulnerability Mds": "Not affected",
+        "Vulnerability Meltdown": "Not affected",
+        "Vulnerability Mmio stale data": "Not affected",
+        "Vulnerability Old microcode": "Not affected",
+        "Vulnerability Reg file data sampling": "Not affected",
+        "Vulnerability Retbleed": "Not affected",
+        "Vulnerability Spec rstack overflow": "Mitigation; Safe RET",
+        "Vulnerability Spec store bypass": "Mitigation; Speculative Store Bypass disabled via prctl",
+        "Vulnerability Spectre v1": "Mitigation; usercopy/swapgs barriers and __user pointer sanitization",
+        "Vulnerability Spectre v2": "Mitigation; Enhanced / Automatic IBRS; IBPB conditional; STIBP always-on; PBRSB-eIBRS Not affected; BHI Not affected",
+        "Vulnerability Srbds": "Not affected",
+        "Vulnerability Tsa": "Vulnerable: No microcode",
+        "Vulnerability Tsx async abort": "Not affected",
+        "Vulnerability Vmscape": "Mitigation; IBPB before exit to userspace"
+      },
+      "microcode": "0xa601206"
+    },
+    "topology": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "smt_siblings": {
+        "0": [
+          0,
+          16
+        ],
+        "1": [
+          1,
+          17
+        ],
+        "2": [
+          2,
+          18
+        ],
+        "3": [
+          3,
+          19
+        ],
+        "4": [
+          4,
+          20
+        ],
+        "5": [
+          5,
+          21
+        ],
+        "6": [
+          6,
+          22
+        ],
+        "7": [
+          7,
+          23
+        ],
+        "8": [
+          8,
+          24
+        ],
+        "9": [
+          9,
+          25
+        ],
+        "10": [
+          10,
+          26
+        ],
+        "11": [
+          11,
+          27
+        ],
+        "12": [
+          12,
+          28
+        ],
+        "13": [
+          13,
+          29
+        ],
+        "14": [
+          14,
+          30
+        ],
+        "15": [
+          15,
+          31
+        ],
+        "16": [
+          0,
+          16
+        ],
+        "17": [
+          1,
+          17
+        ],
+        "18": [
+          2,
+          18
+        ],
+        "19": [
+          3,
+          19
+        ],
+        "20": [
+          4,
+          20
+        ],
+        "21": [
+          5,
+          21
+        ],
+        "22": [
+          6,
+          22
+        ],
+        "23": [
+          7,
+          23
+        ],
+        "24": [
+          8,
+          24
+        ],
+        "25": [
+          9,
+          25
+        ],
+        "26": [
+          10,
+          26
+        ],
+        "27": [
+          11,
+          27
+        ],
+        "28": [
+          12,
+          28
+        ],
+        "29": [
+          13,
+          29
+        ],
+        "30": [
+          14,
+          30
+        ],
+        "31": [
+          15,
+          31
+        ]
+      },
+      "l3_groups": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23
+        ],
+        [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ]
+      ],
+      "physical_cores_by_l3": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      ],
+      "numa_nodes": {
+        "node0": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ]
+      }
+    },
+    "caches": [
+      {
+        "level": "1",
+        "type": "Data",
+        "size": "32K",
+        "coherency_line_size": "64",
+        "ways_of_associativity": "8",
+        "number_of_sets": "64",
+        "shared_cpu_list": "0,16"
+      },
+      {
+        "level": "1",
+        "type": "Instruction",
+        "size": "32K",
+        "coherency_line_size": "64",
+        "ways_of_associativity": "8",
+        "number_of_sets": "64",
+        "shared_cpu_list": "0,16"
+      },
+      {
+        "level": "2",
+        "type": "Unified",
+        "size": "1024K",
+        "coherency_line_size": "64",
+        "ways_of_associativity": "8",
+        "number_of_sets": "2048",
+        "shared_cpu_list": "0,16"
+      },
+      {
+        "level": "3",
+        "type": "Unified",
+        "size": "32768K",
+        "coherency_line_size": "64",
+        "ways_of_associativity": "16",
+        "number_of_sets": "32768",
+        "shared_cpu_list": "0-7,16-23"
+      }
+    ],
+    "frequency": {
+      "driver": "amd-pstate-epp",
+      "governor": "performance",
+      "min_khz": "427803",
+      "max_khz": "5462711",
+      "base_khz": null,
+      "energy_performance_preference": "performance",
+      "boost": "1",
+      "amd_pstate_status": "active"
+    },
+    "memory": {
+      "total": "96495532 kB",
+      "swap_total": "37108732 kB",
+      "hugepages_2m_total": "0",
+      "hugepagesize": "2048 kB",
+      "hugepages_1g": "0",
+      "thp_enabled": "[always] madvise never",
+      "thp_defrag": "always defer [defer+madvise] madvise never",
+      "thp_shmem_enabled": "always within_size [advise] never deny force",
+      "dev_shm_bytes": 49405714432,
+      "dimms": {
+        "unavailable": "dmidecode needs root (sudo: a password is required); run `just dimms` once to save hosts/n1n1.dmidecode.txt"
+      }
+    },
+    "security": {
+      "gather_data_sampling": "Not affected",
+      "ghostwrite": "Not affected",
+      "indirect_target_selection": "Not affected",
+      "itlb_multihit": "Not affected",
+      "l1tf": "Not affected",
+      "mds": "Not affected",
+      "meltdown": "Not affected",
+      "mmio_stale_data": "Not affected",
+      "old_microcode": "Not affected",
+      "reg_file_data_sampling": "Not affected",
+      "retbleed": "Not affected",
+      "spec_rstack_overflow": "Mitigation: Safe RET",
+      "spec_store_bypass": "Mitigation: Speculative Store Bypass disabled via prctl",
+      "spectre_v1": "Mitigation: usercopy/swapgs barriers and __user pointer sanitization",
+      "spectre_v2": "Mitigation: Enhanced / Automatic IBRS; IBPB: conditional; STIBP: always-on; PBRSB-eIBRS: Not affected; BHI: Not affected",
+      "srbds": "Not affected",
+      "tsa": "Vulnerable: No microcode",
+      "tsx_async_abort": "Not affected",
+      "vmscape": "Mitigation: IBPB before exit to userspace"
+    },
+    "network": {
+      "lo": {
+        "mtu": 65536,
+        "state": "UNKNOWN",
+        "mac": "00:00:00:00:00:00",
+        "addresses": [
+          "127.0.0.1/8",
+          "::1/128"
+        ],
+        "speed_mbps": null,
+        "duplex": null,
+        "master": null,
+        "bonding_mode": null,
+        "bond_slaves": null,
+        "physical": false,
+        "rx_queues": 1,
+        "tx_queues": 1
+      },
+      "eth0": {
+        "mtu": 9000,
+        "state": "UP",
+        "mac": "58:47:ca:7c:19:0e",
+        "addresses": [],
+        "speed_mbps": "2500",
+        "duplex": "full",
+        "master": "bond0",
+        "bonding_mode": null,
+        "bond_slaves": null,
+        "physical": true,
+        "rx_queues": 1,
+        "tx_queues": 1,
+        "driver": {
+          "driver": "r8169",
+          "version": "7.3.6-cachyos-lto",
+          "firmware-version": "rtl8125b-2_0.0.2 07/13/20",
+          "bus-info": "0000:27:00.0",
+          "supports-statistics": "yes",
+          "supports-test": "no",
+          "supports-eeprom-access": "no",
+          "supports-register-dump": "yes",
+          "supports-priv-flags": "no"
+        },
+        "rings": {
+          "RX": "256",
+          "RX Mini": "n/a",
+          "RX Jumbo": "n/a",
+          "TX": "256",
+          "TX push buff len": "n/a",
+          "HDS thresh": "n/a",
+          "RX Buf Len": "n/a",
+          "CQE Size": "n/a",
+          "TX Push": "off",
+          "RX Push": "off",
+          "TCP data split": "n/a"
+        },
+        "coalesce": {
+          "unavailable": "netlink error: Operation not supported"
+        },
+        "channels": {
+          "unavailable": "netlink error: Operation not supported"
+        },
+        "offloads": {
+          "generic-receive-offload": "on",
+          "generic-segmentation-offload": "on",
+          "tcp-segmentation-offload": "off",
+          "large-receive-offload": "off [fixed]",
+          "rx-checksumming": "on",
+          "tx-checksumming": "off",
+          "rx-udp-gro-forwarding": "off"
+        },
+        "pci_address": "0000:27:00.0",
+        "pcie_link": {
+          "speed": "5.0 GT/s PCIe",
+          "width": "1",
+          "max_speed": "5.0 GT/s PCIe",
+          "max_width": "1"
+        },
+        "irqs": {
+          "119": "0-31"
+        }
+      },
+      "wlp37s0": {
+        "mtu": 1500,
+        "state": "DOWN",
+        "mac": "30:05:05:46:96:dc",
+        "addresses": [],
+        "speed_mbps": null,
+        "duplex": null,
+        "master": null,
+        "bonding_mode": null,
+        "bond_slaves": null,
+        "physical": true,
+        "rx_queues": 1,
+        "tx_queues": 1,
+        "driver": {
+          "driver": "iwlwifi",
+          "version": "7.3.6-cachyos-lto",
+          "firmware-version": "89.d2579d43.0 ty-a0-gf-a0-89.uc",
+          "bus-info": "0000:25:00.0",
+          "supports-statistics": "yes",
+          "supports-test": "no",
+          "supports-eeprom-access": "no",
+          "supports-register-dump": "no",
+          "supports-priv-flags": "no"
+        },
+        "rings": {
+          "RX": "n/a",
+          "RX Mini": "n/a",
+          "RX Jumbo": "n/a",
+          "TX": "n/a",
+          "TX push buff len": "n/a",
+          "HDS thresh": "n/a",
+          "RX Buf Len": "n/a",
+          "CQE Size": "n/a",
+          "TX Push": "off",
+          "RX Push": "off",
+          "TCP data split": "n/a"
+        },
+        "coalesce": {
+          "unavailable": "netlink error: Operation not supported"
+        },
+        "channels": {
+          "unavailable": "netlink error: Operation not supported"
+        },
+        "offloads": {
+          "generic-receive-offload": "on",
+          "generic-segmentation-offload": "on",
+          "tcp-segmentation-offload": "on",
+          "large-receive-offload": "off [fixed]",
+          "rx-checksumming": "on [fixed]",
+          "tx-checksumming": "on",
+          "rx-udp-gro-forwarding": "off"
+        },
+        "pci_address": "0000:25:00.0",
+        "pcie_link": {
+          "speed": "5.0 GT/s PCIe",
+          "width": "1",
+          "max_speed": "5.0 GT/s PCIe",
+          "max_width": "1"
+        },
+        "irqs": {
+          "156": "0-31",
+          "157": "0",
+          "158": "1",
+          "159": "2",
+          "160": "3",
+          "161": "4",
+          "162": "5",
+          "163": "6",
+          "164": "7",
+          "165": "8",
+          "166": "9",
+          "167": "10",
+          "168": "11",
+          "169": "12",
+          "170": "13",
+          "171": "0-31"
+        }
+      },
+      "bond0": {
+        "mtu": 9000,
+        "state": "UP",
+        "mac": "58:47:ca:7c:19:0e",
+        "addresses": [
+          "192.168.240.10/20",
+          "fd65:8a8b:651f::6f9/128",
+          "fd65:8a8b:651f:0:b061:26fa:6885:c15d/64",
+          "fd65:8a8b:651f:0:5a47:caff:fe7c:190e/64",
+          "fe80::5a47:caff:fe7c:190e/64"
+        ],
+        "speed_mbps": "2500",
+        "duplex": "full",
+        "master": null,
+        "bonding_mode": "active-backup 1",
+        "bond_slaves": "eth0",
+        "physical": false,
+        "rx_queues": 16,
+        "tx_queues": 16
+      }
+    },
+    "network_sysctls": {
+      "net.core.rmem_max": "536870912",
+      "net.core.wmem_max": "536870912",
+      "net.core.rmem_default": "262144",
+      "net.core.wmem_default": "16384",
+      "net.core.netdev_max_backlog": "25000",
+      "net.core.busy_poll": "1",
+      "net.core.busy_read": "0",
+      "net.ipv4.udp_mem": "2253201\t3004269\t4506402"
+    },
+    "time": {
+      "clocksource": "tsc",
+      "available_clocksources": "tsc hpet acpi_pm",
+      "chrony": null,
+      "ptp_devices": []
+    },
+    "kernel_knobs": {
+      "kernel.perf_event_paranoid": "2",
+      "kernel.numa_balancing": "0",
+      "kernel.sched_autogroup_enabled": "0",
+      "vm.swappiness": "100",
+      "isolcpus": [],
+      "nohz_full": [],
+      "irqbalance_running": false
+    },
+    "software": {
+      "python": "3.14.7",
+      "c3_worker": {
+        "compiler": "Clang 21.1.8",
+        "git_commit": "720dc30-dirty",
+        "aeron_version": "aeron version=1.44.1 commit=+guilty",
+        "cxx_flags": "-O3 -march=native"
+      },
+      "aeronmd": {
+        "path": "/nix/store/1p2khv2dv0swqjcwcz6dsigihvc7hl6m-aeron-cpp-1.50.2/bin/aeronmd",
+        "store_path": "/nix/store/1p2khv2dv0swqjcwcz6dsigihvc7hl6m-aeron-cpp-1.50.2/bin/aeronmd"
+      },
+      "repo_git": "086897b",
+      "perf": "perf version 7.2.8"
+    }
+  },
+  "volatile": {
+    "collected_at": 1796928141.807983,
+    "state": {
+      "time": 1796928141.8094704,
+      "loadavg": "0.81 1.48 1.78 1/3936 97291",
+      "governor": "performance",
+      "boost": "1",
+      "thp": "[always] madvise never",
+      "cpu_mhz_min": 1480,
+      "cpu_mhz_max": 5441,
+      "temps_c": {
+        "Tccd1": 60.25,
+        "Tccd2": 71.875,
+        "Tctl": 76.25
+      }
+    },
+    "self_test": {
+      "tsc_hz": 2495312851,
+      "read_bw_1g_gbps": 40.85,
+      "dram_latency_ns": 108.1
+    }
+  }
+}

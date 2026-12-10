@@ -1,0 +1,167 @@
+{
+  "run_id": "r0035-d28cb8",
+  "sweep": "shm-chunking",
+  "params": {
+    "duration_s": 3,
+    "warmup_s": 1,
+    "interval_ms": 100,
+    "drain_timeout_ms": 3000,
+    "perf": "counters",
+    "read_mode": "checksum",
+    "subscribe": "all",
+    "rate": "max",
+    "msg_size": 64,
+    "placement": "cross_ccd",
+    "policy": "block",
+    "ring_slots": 4096,
+    "commit": "batch",
+    "batch": 64,
+    "slot_align": 128,
+    "writers": 1,
+    "readers": 1,
+    "medium": "shm",
+    "repeat": 0
+  },
+  "host_inventory": {
+    "n1n1": "4fda53c0492eed58"
+  },
+  "flags": [],
+  "started_at": 1796925150.1566029,
+  "placement": {
+    "host": "n1n1",
+    "writers": [
+      0
+    ],
+    "readers": [
+      8
+    ],
+    "driver": [],
+    "writer_ccd": [
+      0
+    ],
+    "reader_ccd": [
+      1
+    ]
+  },
+  "subscriptions": {
+    "0": [
+      0
+    ]
+  },
+  "workers": [
+    {
+      "role": "writer",
+      "id": 0,
+      "args": {
+        "run-id": "r0035-d28cb8",
+        "medium": "shm",
+        "msg-size": 64,
+        "rate": 0,
+        "interval-ms": 100,
+        "drain-timeout-ms": 3000,
+        "perf": "counters",
+        "policy": "block",
+        "ring-slots": 4096,
+        "commit": "batch",
+        "batch": 64,
+        "slot-align": 128,
+        "role": "writer",
+        "id": 0,
+        "cpu": 0
+      },
+      "perf_wrap": "counters"
+    },
+    {
+      "role": "reader",
+      "id": 0,
+      "args": {
+        "run-id": "r0035-d28cb8",
+        "medium": "shm",
+        "msg-size": 64,
+        "rate": 0,
+        "interval-ms": 100,
+        "drain-timeout-ms": 3000,
+        "perf": "counters",
+        "policy": "block",
+        "ring-slots": 4096,
+        "commit": "batch",
+        "batch": 64,
+        "slot-align": 128,
+        "role": "reader",
+        "id": 0,
+        "cpu": 8,
+        "streams": "0",
+        "read-mode": "checksum"
+      },
+      "perf_wrap": "counters"
+    }
+  ],
+  "ready": {
+    "writer0": "{\"tsc_hz\":2495310851,\"perf_counters\":4}",
+    "reader0": "{\"tsc_hz\":2495310351,\"perf_counters\":4}"
+  },
+  "start_rt_ns": 1796925150661530919,
+  "worker_status": {
+    "writer0": "DONE ok",
+    "reader0": "DONE ok"
+  },
+  "host_state": {
+    "n1n1": {
+      "prepare": {
+        "time": 1796925150.158114,
+        "loadavg": "2.67 2.11 2.06 1/4458 66222",
+        "governor": "performance",
+        "boost": "1",
+        "thp": "[always] madvise never",
+        "cpu_mhz_min": 1480,
+        "cpu_mhz_max": 5439,
+        "temps_c": {
+          "Tccd1": 68.875,
+          "Tccd2": 59.5,
+          "Tctl": 80.125
+        }
+      },
+      "end": {
+        "time": 1796925154.6635604,
+        "loadavg": "2.70 2.13 2.06 6/4481 66260",
+        "governor": "performance",
+        "boost": "1",
+        "thp": "[always] madvise never",
+        "cpu_mhz_min": 1480,
+        "cpu_mhz_max": 5326,
+        "temps_c": {
+          "Tccd1": 71.75,
+          "Tccd2": 81.875,
+          "Tctl": 82.0
+        }
+      }
+    }
+  },
+  "status": "ok",
+  "finished_at": 1796925154.6682372,
+  "headline": {
+    "rx_msgs_per_s": 40530900.0,
+    "rx_gb_per_s": 2.59398,
+    "lost": 0.0,
+    "corrupt": 0.0,
+    "tx_msgs_per_s": 40530900.0,
+    "tx_gb_per_s": 2.59398,
+    "backpressure": 0.0,
+    "lat_count": 121592640,
+    "lat_mean": 1519.64,
+    "lat_p50": 1519,
+    "lat_p90": 1743,
+    "lat_p99": 2495,
+    "lat_p999": 4351,
+    "lat_p9999": 11135,
+    "lat_max": 364864,
+    "reader_ipc": 1.887206129836135,
+    "reader_cycles_per_msg": 122.88129292200581,
+    "reader_llc_miss_per_msg": 0.06054656762119812,
+    "reader_dtlb_miss_per_msg": 1.0354245125362851e-05,
+    "writer_ipc": 0.6085689790687848,
+    "writer_cycles_per_msg": 130.0105823456411,
+    "writer_llc_miss_per_msg": 2.032203059357954,
+    "writer_dtlb_miss_per_msg": 0.00020082619761176127
+  }
+}

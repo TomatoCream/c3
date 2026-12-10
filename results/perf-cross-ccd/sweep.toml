@@ -1,0 +1,25 @@
+# Why does our shm ring lose ~2/3 of its throughput across CCDs while Aeron IPC
+# does not? Same 1x1 max-rate run, under perf stat (where cache lines come
+# from) and perf record (where the cycles go).
+name = "perf-cross-ccd"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31
+
+[defaults]
+duration_s = 3
+warmup_s = 1
+msg_size = 64
+rate = "max"
+writers = 1
+readers = 1
+
+[matrix]
+medium    = ["shm", "aeron_ipc"]
+placement = ["same_ccd", "cross_ccd"]
+perf      = ["stat", "record"]
+
+[medium.shm]
+policy = "block"

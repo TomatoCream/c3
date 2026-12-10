@@ -1,0 +1,40 @@
+# Local phase: M x N up to 2 x 2 on one host, every medium.
+# 2 writers x 2 readers x 2 sizes x 2 rates x 2 placements, per medium
+# (+ both slow-reader policies for shm).
+name = "local-2x2"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31            # CCD 1; the agent never shares a core with a run
+
+[defaults]
+duration_s = 3
+warmup_s = 1
+repeats = 1
+perf = "counters"
+read_mode = "checksum"
+subscribe = "all"         # every reader reads every writer
+
+[matrix]
+medium    = ["shm", "aeron_ipc", "aeron_udp"]
+writers   = [1, 2]
+readers   = [1, 2]
+msg_size  = [64, 4096]
+rate      = [100000, "max"]          # msgs/s per writer
+placement = ["same_ccd", "cross_ccd"]
+
+[medium.shm]
+policy     = ["block", "overwrite"]
+ring_slots = 4096
+
+[medium.aeron_ipc]
+threading   = "dedicated"
+idle        = "noop"
+term_length = "16m"
+
+[medium.aeron_udp]
+threading   = "dedicated"
+idle        = "noop"
+term_length = "16m"
+mtu         = 8192                   # loopback MTU is 64 KiB

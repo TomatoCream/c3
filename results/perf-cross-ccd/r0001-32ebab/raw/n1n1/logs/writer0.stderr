@@ -1,0 +1,2 @@
+[ perf record: Woken up 62 times to write data ]
+[ perf record: Captured and wrote 1.890 MB /tmp/c3-agent-n1n1/r0001-32ebab/perf/writer0.perf.data (20521 samples) ]
