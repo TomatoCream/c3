@@ -184,7 +184,7 @@ def write_runs_csv(sweep_dir: Path) -> Path:
             if k not in cols:
                 cols.append(k)
     with path.open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=cols)
+        w = csv.DictWriter(fh, fieldnames=cols, lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     return path
