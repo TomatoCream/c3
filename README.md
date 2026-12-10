@@ -1,3 +1,29 @@
+# c3: memory, IPC and network benchmarks
+
+The plan lives in `bench-plan.org`. In short: measure the memory hierarchy, then
+M writers x N readers over swappable media (`shm`, `aeron_ipc`, `aeron_udp`).
+
+```sh
+just test                        # unit tests (histogram, shm ring)
+just sweep sweeps/smoke.toml     # 1x1 on every medium, ~10 s
+just sweep sweeps/local-2x2.toml # up to 2x2, ~10 min
+just mem QUICK=--quick           # memory hierarchy + shm write methods
+just notebook                    # marimo: plots of everything in results/
+just dimms                       # once per host, needs sudo: DIMM speeds for the inventory
+```
+
+| Path | What |
+|---|---|
+| `src/worker/worker.cpp` | `c3_worker`: one writer or reader, any medium |
+| `src/media/` | `shm_ring.hpp` (our ring), `aeron_media.hpp` (Aeron C client) |
+| `src/mem/membench.cpp` | `c3_membench`: bandwidth, latency, thread scaling, shm write methods |
+| `control/c3ctl/` | controller, node agent, machine inventory (Python, stdlib only) |
+| `sweeps/` | sweep files |
+| `notebooks/results.py` | marimo notebook |
+| `results/` | output (git-ignored) |
+
+Sweeps run one at a time per host; keep the machine otherwise idle while they run.
+
 # C++ Nix Project Template
 
 A best-in-class C++ development environment: LLVM 21 + libc++, CMake + Ninja,

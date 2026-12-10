@@ -64,3 +64,37 @@ sanitize:
       -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address"
     cmake --build build-sanitize
     ctest --test-dir build-sanitize --output-on-failure
+
+# ---------------------------------------------------------------- c3 benchmarks
+# Controller / agent are plain Python (stdlib only); notebooks use marimo.
+
+c3 := "env PYTHONPATH=control python3 -m c3ctl"
+
+# Run the unit tests (histogram, shm ring)
+test: build
+    ctest --test-dir build --output-on-failure
+
+# Run a sweep; starts a local agent if none is listening (e.g. just sweep sweeps/local-2x2.toml)
+sweep FILE *ARGS: build
+    {{c3}} run {{FILE}} {{ARGS}}
+
+# Run a node agent on this host (for multi-host sweeps)
+agent PORT="7000" CPU="31": build
+    {{c3}} agent --port {{PORT}} --cpu {{CPU}}
+
+# Collect this machine's inventory into results/inventory
+inventory: build
+    {{c3}} inventory
+
+# Save DIMM details once (needs root); the inventory reads this file afterwards
+dimms:
+    mkdir -p hosts
+    sudo dmidecode -t memory > hosts/$(hostname).dmidecode.txt
+
+# Memory hierarchy + shm write benchmarks (plan phases 1-2); QUICK=--quick for a short run
+mem QUICK="": build
+    {{c3}} mem {{QUICK}}
+
+# Open the results notebook
+notebook:
+    marimo edit notebooks/results.py

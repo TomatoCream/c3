@@ -21,7 +21,8 @@ These words mean the same thing everywhere in the plan and in the code.
 | Term      | Meaning                                                                                    |
 |-----------+--------------------------------------------------------------------------------------|
 | Medium    | How the bytes travel: =shm= (our ring), =aeron_ipc=, =aeron_udp=, and later plain =tcp= / =udp= baselines |
-| Writer    | A process that publishes one stream (one shm file, or one Aeron stream id)              |
+| Writer    | A process that publishes one stream (one shm segment, or one Aeron stream id)           |
+| shm segment | POSIX shared memory (=shm_open=) under =/dev/shm=: RAM-backed tmpfs, never a disk file |
 | Reader    | A process that subscribes to one or more streams                                         |
 | Scenario  | M writers x N readers + which reader subscribes to which writer (default: all to all)  |
 | Placement | Where each process runs: host + CPU core                                                 |
@@ -195,16 +196,18 @@ The controller turns =placement= names into exact CPU lists using the topology a
 and records the exact cores in each run's results.
 
 * Phases
-** TODO Phase 0: Harness and hygiene
-- [ ] Timer: =rdtsc= / =rdtscp= with the TSC frequency measured at startup; cross-check against =std::chrono::steady_clock=.
-- [ ] =DoNotOptimize= / =ClobberMemory= helpers, so the compiler can't delete measured loops.
-- [ ] Warm-up, then N repetitions; never report a single run.
-- [ ] Pinning helper (=pthread_setaffinity_np=); refuse to run unpinned.
-- [ ] Latency recording with HdrHistogram (one per interval, one per run).
-- [ ] Interval reporter: every 100 ms, emit a time-series row (see [[*Results and plots][Results and plots]]).
-- [ ] Build flags: =-O3 -march=native=, and a =-O3= build without =-march= as a control.
+** DONE Phase 0: Harness and hygiene
+Code: =src/common/=.
+- [X] Timer: =rdtsc= / =rdtscp=, TSC frequency calibrated against =CLOCK_MONOTONIC_RAW= at startup (=clock.hpp=).
+- [X] =do_not_optimize= / =clobber_memory= helpers.
+- [X] Warm-up, then N repetitions; min / median / max reported (=c3_membench=); warm-up phase marked in every time series.
+- [X] Pinning helper (=pthread_setaffinity_np=); workers refuse to run without =--cpu=.
+- [X] Latency histogram: our own HdrHistogram-style log-linear histogram (=histogram.hpp=, <1.6% error, no allocation); one per interval, merged into one per run. Saved as CSV buckets (=low_ns,high_ns,count=), which the controller merges across readers.
+- [X] Interval reporter: every 100 ms one row per stream, kept in memory and written after the run (no I/O on the hot path).
+- [X] Build flags: =-O3 -march=native= by default; =cmake -DC3_NATIVE=OFF= builds the =-O3=-only control.
 
-** TODO Phase 1: Memory hierarchy, single process
+** DONE Phase 1: Memory hierarchy, single process
+Code: =src/mem/membench.cpp= (modes =bw=, =lat=, =scale=); run all of it with =just mem=.
 *** Working-set sweep (bandwidth)
 - Sizes: 4 KiB to 4 GiB, doubling (plus a few points just around 32 KiB, 1 MiB, 32 MiB, 64 MiB).
 - Kernels: read (sum), write (fill), copy, read-modify-write.
@@ -216,7 +219,8 @@ and records the exact cores in each run's results.
 - Fixed 1 GiB buffer, threads = 1, 2, 4, 8, 16, 32.
 - Placements: pack one CCD first, spread across CCDs, with and without SMT siblings.
 
-** TODO Phase 2: Ways to write into shm
+** DONE Phase 2: Ways to write into shm
+Code: =c3_membench shmwrite=; part of =just mem=. =hugetlb= needs reserved huge pages (0 today), so it is not in the default list.
 Same buffer and size; swap only the method. Time the first touch (page faults) separately from later touches.
 *** How the region is created
 - [ ] =shm_open= + =ftruncate= + =mmap(MAP_SHARED)= (baseline)
@@ -234,16 +238,17 @@ Same buffer and size; swap only the method. Time the first touch (page faults) s
 - [ ] Multi-threaded versions of the best two methods
 The winner here becomes the copy routine inside the =shm= medium.
 
-** TODO Phase 3: Control plane, local only
-Build the controller and node agent now, with one node (n1n1), so every later phase uses them.
-- [ ] Machine inventory collector (see [[*Machine inventory][Machine inventory]]); run it on n1n1 and check every field.
-- [ ] Controller: read a sweep file, expand runs, drive the run states, write results.
-- [ ] Agent: spawn and pin workers, barrier, start at a timestamp, collect files, clean up.
-- [ ] A dummy medium (writer sleeps, reader counts) to test the run states end to end.
-- [ ] Failure handling: a worker crashes or hangs -> run marked failed, cleanup still happens, sweep continues.
+** DONE Phase 3: Control plane, local only
+Code: =control/c3ctl/= (Python, standard library only). =just sweep FILE= starts a local agent when none is listening.
+- [X] Machine inventory collector (=inventory.py=); checked on n1n1.
+- [X] Controller (=controller.py=, =sweep.py=, =results.py=): expand runs, drive the run states, write results, resume.
+- [X] Agent (=agent.py=): start the driver, spawn and pin workers, barrier, start at a timestamp, return files as a tar, clean up and check for leftovers.
+- [X] End-to-end check with =sweeps/smoke.toml= (1 x 1 on every medium) instead of a dummy medium.
+- [X] Failure handling: worker errors and time-outs mark the run failed; cleanup always runs; the sweep continues.
 
-** TODO Phase 4: M x N over the =shm= medium
-One shm file per writer: a ring buffer, many readers.
+** DONE Phase 4: M x N over the =shm= medium
+One shared-memory segment per writer (=/dev/shm/c3-<run>-w<i>=, RAM only): a ring buffer, many readers.
+Code: =src/media/shm_ring.hpp=.
 *** Design
 - Ring layout: a header with the writer's sequence number on its own 64 B line, then slots.
   Each reader keeps its own cursor in a padded 64 B line (no false sharing).
@@ -258,7 +263,8 @@ One shm file per writer: a ring buffer, many readers.
 - Sweep M and N, message size, rate, placement.
 - Interference: compare each writer's numbers with M = 1 vs. M > 1.
 
-** TODO Phase 5: M x N over the =aeron_ipc= medium
+** DONE Phase 5: M x N over the =aeron_ipc= medium
+Code: =src/media/aeron_media.hpp= (Aeron C client in agent-invoker mode: no extra client thread).
 Same scenarios and measurements as Phase 4; only the medium changes.
 *** Mapping
 | Scenario part            | Aeron                                                       |
@@ -289,7 +295,7 @@ messages larger than the MTU. Compare driver threading modes =DEDICATED= vs. =SH
 ** TODO Phase 6: Network as a medium
 The same M x N scenarios with writers and readers on different hosts.
 *** Steps, in order
-1. [ ] =aeron_udp= on loopback: the network stack's cost without the wire.
+1. [X] =aeron_udp= on loopback: the network stack's cost without the wire.
 2. [ ] Add a second node (agent on another host); record its CPU, NIC, link speed, MTU.
 3. [ ] =aeron_udp= unicast between two hosts.
 4. [ ] N readers on several hosts: UDP multicast vs. multi-destination unicast (MDC).
@@ -319,8 +325,9 @@ Grafana-style plots, built in marimo from files the workers write.
 |----------------------+-----------------------------------------------------------------------------|
 | =run.json=           | full run spec, exact cores, hosts (name + inventory hash), git commit, host-state snapshot, driver settings |
 | =timeseries.csv=     | one row per worker per 100 ms interval (below)                             |
-| =hist/<worker>.hgrm= | full-run HdrHistogram for exact percentiles and merging                    |
-| =perf/=              | perf output, if a perf mode was on                                         |
+| =latency_hist.csv=   | measure-phase latency buckets of every reader stream, merged               |
+| =workers.json=       | every worker's summary                                                     |
+| =raw/<host>/=        | files as each agent returned them: per-worker CSVs, histograms, logs       |
 | =status=             | ok / failed + reason                                                        |
 
 ** Time-series columns (long format, easy to plot)
@@ -382,14 +389,14 @@ results/    run output (git-ignored)
 #+end_example
 
 * Open questions
-- [ ] Controller and agent in Python or C++? (Leaning: Python.)
-- [ ] Our own harness for Phases 1-2, or Google Benchmark / nanobench? (Workers in Phases 4-6 need our own either way.)
-- [ ] Readers: copy each message out, or only read / checksum it in place?
+- [X] Controller and agent in Python or C++? -> Python (stdlib only).
+- [X] Our own harness for Phases 1-2, or Google Benchmark / nanobench? -> our own.
+- [X] Readers: copy each message out, or only read / checksum it in place? -> both, =read_mode= = =checksum= (default) or =copy=.
 - [ ] Turbo boost on or off for headline runs?
 - [ ] Second and third hosts for the network phase: which machines, NICs, link speeds? Same switch?
 - [ ] PTP for one-way network latency, or round trip / 2 only?
 - [ ] Commit summary results (=runs.csv=) to git, or keep everything local?
-- [ ] Memory speed needs root (=dmidecode=): allow-listed sudo for the agent, or a DIMM list generated once per host?
+- [X] Memory speed needs root (=dmidecode=) -> =just dimms= saves =hosts/<host>.dmidecode.txt= once; the inventory uses =sudo -n= if allowed, else that file.
 
 * Decision log
 | Date       | Decision                                                    | Why                                   |
@@ -402,3 +409,8 @@ results/    run output (git-ignored)
 | 2026-12-11 | Results = per-interval time series + HdrHistogram, plotted in marimo | Grafana-style plots, user's tool |
 | 2026-12-11 | Every run has a perf mode; headline numbers only with off / counters | Profiling disturbs results   |
 | 2026-12-11 | Agents collect a machine inventory automatically; every run links to it | Results must name the hardware and settings that produced them |
+| 2026-12-11 | Each writer's stream is a shm segment in =/dev/shm= (RAM), never a disk file | User clarification |
+| 2026-12-11 | Controller + agent in Python (stdlib); workers in C++       | Not on the hot path; same language as the notebooks |
+| 2026-12-11 | Aeron through its C API, not the C++ client library         | nixpkgs builds the C++ client with libstdc++; this project uses libc++ |
+| 2026-12-11 | Our own log-linear histogram instead of the HdrHistogram library | No extra dependency; CSV buckets merge easily in Python |
+| 2026-12-11 | Implemented perf modes so far: =off=, =counters=            | The others wait for Phase 7 |

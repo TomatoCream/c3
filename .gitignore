@@ -69,3 +69,7 @@ Thumbs.db
 
 # Class files and temp files
 *.class
+
+# Benchmark output
+results/
+__pycache__/

@@ -48,6 +48,7 @@
           buildInputs = with pkgs; [
             # Add libraries here
             llvmPkgs.libcxx
+            aeron-cpp # Aeron C client + C media driver (aeronmd)
           ];
         in
         {
@@ -94,6 +95,7 @@
               pahole
               valgrind
               just
+              aeron-cpp # aeronmd on PATH for the node agent
             ] ++ lib.optional (pkgs.stdenv.hostPlatform.isLinux) mold;
 
             shellHook = ''
@@ -101,8 +103,13 @@
               echo "Compiler: $(clang --version | head -n1)"
 
               # Export flags for tools that don't pick up the stdenv automatically
-              export CC=clang
-              export CXX=clang++
+              # Use the libc++ wrapper explicitly: plain clang++ on PATH is the
+              # libstdc++ wrapper, which mixes headers and fails to link.
+              export CC=${llvmPkgs.libcxxClang}/bin/clang
+              export CXX=${llvmPkgs.libcxxClang}/bin/clang++
+
+              # Benchmarks build with -march=native; let the cc-wrapper keep it.
+              export NIX_ENFORCE_NO_NATIVE=0
 
               # Generate .clangd to help LSPs find Nix store paths
               ./generate_clangd.sh

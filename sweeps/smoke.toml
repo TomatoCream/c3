@@ -1,0 +1,18 @@
+# Smallest end-to-end check: every medium once, 1 writer x 1 reader, short runs.
+name = "smoke"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31
+
+[defaults]
+duration_s = 1
+warmup_s = 0.5
+rate = 100000
+msg_size = 64
+
+[matrix]
+medium = ["shm", "aeron_ipc", "aeron_udp"]
+writers = [1]
+readers = [1]

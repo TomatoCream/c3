@@ -1,0 +1,178 @@
+"""Sweep files (TOML) and their expansion into runs.
+
+    name = "local-2x2"
+
+    [topology.hosts.n1n1]
+    addr = "127.0.0.1"
+    control_port = 7000
+    agent_cpu = 31
+
+    [defaults]            # scalars shared by every run
+    duration_s = 3
+    ...
+
+    [matrix]              # every combination of these lists
+    medium = ["shm", "aeron_ipc"]
+    writers = [1, 2]
+    ...
+
+    [medium.shm]          # extra matrix only for runs on that medium
+    policy = ["block", "overwrite"]
+
+Each run gets an id "r0007-1a2b3c": a counter plus a hash of its parameters,
+so a re-run of the same sweep can skip runs that already finished.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+DEFAULTS: dict[str, Any] = {
+    "duration_s": 3,
+    "warmup_s": 1,
+    "repeats": 1,
+    "interval_ms": 100,
+    "drain_timeout_ms": 3000,
+    "perf": "counters",
+    "read_mode": "checksum",
+    "subscribe": "all",
+    "rate": "max",
+    "msg_size": 64,
+    "placement": "same_ccd",
+    # shm
+    "policy": "block",
+    "ring_slots": 4096,
+    # aeron
+    "threading": "dedicated",
+    "idle": "noop",
+    "term_length": "16m",
+    "mtu": 1408,
+    "socket_buf": "2m",
+    "udp_port_base": 40100,
+}
+
+AERON_KEYS = {"threading", "idle", "term_length", "mtu", "socket_buf", "udp_port_base"}
+SHM_KEYS = {"policy", "ring_slots"}
+
+
+def parse_size(v: Any) -> int:
+    if isinstance(v, int):
+        return v
+    s = str(v).strip().lower()
+    mult = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+    if s and s[-1] in mult:
+        return int(float(s[:-1]) * mult[s[-1]])
+    return int(s)
+
+
+@dataclass
+class Host:
+    name: str
+    addr: str
+    control_port: int
+    agent_cpu: int | None
+
+
+@dataclass
+class Run:
+    index: int
+    params: dict[str, Any]
+
+    @property
+    def key(self) -> str:
+        blob = json.dumps(self.params, sort_keys=True).encode()
+        return hashlib.sha256(blob).hexdigest()[:6]
+
+    @property
+    def run_id(self) -> str:
+        return f"r{self.index:04d}-{self.key}"
+
+
+@dataclass
+class Sweep:
+    name: str
+    path: Path
+    hosts: list[Host]
+    runs: list[Run]
+    raw: dict[str, Any]
+
+
+def _as_list(v: Any) -> list[Any]:
+    return v if isinstance(v, list) else [v]
+
+
+def _relevant(params: dict[str, Any]) -> dict[str, Any]:
+    """Drops parameters that do not apply to the run's medium, so they don't
+    create duplicate runs or show up as misleading columns."""
+    m = params["medium"]
+    out = dict(params)
+    if m != "shm":
+        for k in SHM_KEYS:
+            out.pop(k, None)
+    if not m.startswith("aeron"):
+        for k in AERON_KEYS:
+            out.pop(k, None)
+    if m != "aeron_udp":
+        out.pop("udp_port_base", None)
+    return out
+
+
+def load(path: Path) -> Sweep:
+    raw = tomllib.loads(path.read_text())
+    name = raw.get("name", path.stem)
+    hosts = [
+        Host(
+            name=h,
+            addr=cfg.get("addr", "127.0.0.1"),
+            control_port=int(cfg.get("control_port", 7000)),
+            agent_cpu=cfg.get("agent_cpu"),
+        )
+        for h, cfg in raw.get("topology", {}).get("hosts", {}).items()
+    ]
+    if not hosts:
+        raise ValueError("sweep needs at least one [topology.hosts.<name>]")
+
+    base = {**DEFAULTS, **raw.get("defaults", {})}
+    matrix = {k: _as_list(v) for k, v in raw.get("matrix", {}).items()}
+    if "medium" not in matrix:
+        matrix["medium"] = ["shm"]
+    per_medium = raw.get("medium", {})
+
+    runs: list[Run] = []
+    seen: set[str] = set()
+    keys = list(matrix)
+    for combo in itertools.product(*(matrix[k] for k in keys)):
+        common = dict(zip(keys, combo))
+        extra = {k: _as_list(v) for k, v in per_medium.get(common["medium"], {}).items()}
+        ekeys = list(extra)
+        for ecombo in itertools.product(*(extra[k] for k in ekeys)):
+            params = {**base, **common, **dict(zip(ekeys, ecombo))}
+            repeats = int(params.pop("repeats", 1))
+            params = _relevant(params)
+            for rep in range(repeats):
+                p = {**params, "repeat": rep}
+                k = json.dumps(p, sort_keys=True)
+                if k in seen:
+                    continue
+                seen.add(k)
+                runs.append(Run(index=len(runs), params=p))
+    return Sweep(name=name, path=path, hosts=hosts, runs=runs, raw=raw)
+
+
+def subscriptions(params: dict[str, Any]) -> dict[int, list[int]]:
+    """reader id -> writer ids it reads."""
+    m, n = int(params["writers"]), int(params["readers"])
+    sub = params.get("subscribe", "all")
+    if sub == "all":
+        return {j: list(range(m)) for j in range(n)}
+    if sub == "one":  # reader j reads writer j % M
+        return {j: [j % m] for j in range(n)}
+    if isinstance(sub, dict):
+        return {int(j): [int(w) for w in ws] for j, ws in sub.items()}
+    raise ValueError(f"bad subscribe value {sub!r}")
