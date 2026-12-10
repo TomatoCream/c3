@@ -152,7 +152,7 @@ def headline_numbers(
 
 PARAM_ORDER = [
     "medium", "writers", "readers", "subscribe", "msg_size", "rate", "placement",
-    "policy", "commit", "batch", "slot_align", "ring_slots", "threading", "idle", "term_length", "mtu",
+    "policy", "commit", "batch", "slot_align", "ring_slots", "ws_batch", "threading", "idle", "term_length", "mtu",
     "read_mode", "perf", "duration_s", "warmup_s", "repeat",
 ]
 

@@ -51,8 +51,25 @@ target_compile_definitions(
   c3_common INTERFACE C3_GIT_COMMIT="${C3_GIT_COMMIT}"
                       C3_CXX_FLAGS="${C3_FLAGS_STR}")
 
+# uWebSockets (header-only) + uSockets (C), for the "uws" medium. Sources come
+# from flake inputs (UWS_SRC / USOCKETS_SRC); no TLS, no compression.
+set(UWS_SRC "$ENV{UWS_SRC}" CACHE PATH "uWebSockets source tree")
+set(USOCKETS_SRC "$ENV{USOCKETS_SRC}" CACHE PATH "uSockets source tree")
+if(NOT EXISTS "${UWS_SRC}/src/App.h" OR NOT EXISTS "${USOCKETS_SRC}/src/libusockets.h")
+  message(FATAL_ERROR "set UWS_SRC and USOCKETS_SRC (the nix dev shell does)")
+endif()
+file(GLOB USOCKETS_C ${USOCKETS_SRC}/src/*.c ${USOCKETS_SRC}/src/eventing/epoll_kqueue.c)
+add_library(usockets STATIC ${USOCKETS_C} src/media/us_pump.c)
+target_include_directories(usockets PUBLIC ${USOCKETS_SRC}/src)
+target_compile_definitions(usockets PUBLIC LIBUS_NO_SSL)
+target_compile_options(usockets PRIVATE -O3 -w)
+add_library(uws INTERFACE)
+target_include_directories(uws SYSTEM INTERFACE ${UWS_SRC}/src)
+target_compile_definitions(uws INTERFACE UWS_NO_ZLIB)
+target_link_libraries(uws INTERFACE usockets)
+
 add_executable(c3_worker src/worker/worker.cpp)
-target_link_libraries(c3_worker PRIVATE c3_common ${AERON_C_LIB})
+target_link_libraries(c3_worker PRIVATE c3_common ${AERON_C_LIB} uws)
 
 add_executable(c3_membench src/mem/membench.cpp)
 target_link_libraries(c3_membench PRIVATE c3_common)

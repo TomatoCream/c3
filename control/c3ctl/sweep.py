@@ -58,9 +58,14 @@ DEFAULTS: dict[str, Any] = {
     "mtu": 1408,
     "socket_buf": "2m",
     "udp_port_base": 40100,
+    # uws (WebSocket)
+    "ws_batch": 1,               # messages corked into one write per reader
+    "ws_max_backpressure": "4m", # bytes buffered per reader before the writer backs off
+    "ws_port_base": 41100,
 }
 
 AERON_KEYS = {"threading", "idle", "term_length", "mtu", "socket_buf", "udp_port_base"}
+UWS_KEYS = {"ws_batch", "ws_max_backpressure", "ws_port_base"}
 SHM_KEYS = {"policy", "ring_slots", "commit", "batch", "slot_align"}
 # Left out of a run's parameters while at these values, so run ids made before
 # the knob existed stay the same.
@@ -126,6 +131,9 @@ def _relevant(params: dict[str, Any]) -> dict[str, Any]:
             out.pop(k, None)
     if m != "aeron_udp":
         out.pop("udp_port_base", None)
+    if m != "uws":
+        for k in UWS_KEYS:
+            out.pop(k, None)
     if m == "shm":
         if out.get("commit", "slot") == "slot":
             out.pop("batch", None)  # only means something in batch mode

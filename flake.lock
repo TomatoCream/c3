@@ -70,7 +70,9 @@
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
         "systems": "systems",
-        "treefmt-nix": "treefmt-nix"
+        "treefmt-nix": "treefmt-nix",
+        "usockets": "usockets",
+        "uwebsockets": "uwebsockets"
       }
     },
     "systems": {
@@ -103,6 +105,40 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
+        "type": "github"
+      }
+    },
+    "usockets": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1776093487,
+        "narHash": "sha256-hZfGDyfvwyXeHE9hfSU1y5WUR6mMAYyMCF4LHQWlpr0=",
+        "owner": "uNetworking",
+        "repo": "uSockets",
+        "rev": "86097c490263ab662d62e8e7b541390bdec7d149",
+        "type": "github"
+      },
+      "original": {
+        "owner": "uNetworking",
+        "repo": "uSockets",
+        "rev": "86097c490263ab662d62e8e7b541390bdec7d149",
+        "type": "github"
+      }
+    },
+    "uwebsockets": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1791230469,
+        "narHash": "sha256-2HhVOi7Q0tfmW/qvUouZtuG6tKcoL8uqcCXl4idJFEg=",
+        "owner": "uNetworking",
+        "repo": "uWebSockets",
+        "rev": "045bbc11ef4f3ec933c112579d3e8922302a798b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "uNetworking",
+        "ref": "v20.81.0",
+        "repo": "uWebSockets",
         "type": "github"
       }
     }

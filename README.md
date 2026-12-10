@@ -1,7 +1,7 @@
 # c3: memory, IPC and network benchmarks
 
 The plan lives in `bench-plan.org`. In short: measure the memory hierarchy, then
-M writers x N readers over swappable media (`shm`, `aeron_ipc`, `aeron_udp`).
+M writers x N readers over swappable media (`shm`, `aeron_ipc`, `aeron_udp`, `uws`).
 
 ```sh
 just test                        # unit tests (histogram, shm ring)
@@ -15,7 +15,7 @@ just dimms                       # once per host, needs sudo: DIMM speeds for th
 | Path | What |
 |---|---|
 | `src/worker/worker.cpp` | `c3_worker`: one writer or reader, any medium |
-| `src/media/` | `shm_ring.hpp` (our ring), `aeron_media.hpp` (Aeron C client) |
+| `src/media/` | `shm_ring.hpp` (our ring), `aeron_media.hpp` (Aeron C client), `uws_media.hpp` (uWebSockets server + minimal client) |
 | `src/mem/membench.cpp` | `c3_membench`: bandwidth, latency, thread scaling, shm write methods |
 | `control/c3ctl/` | controller, node agent, machine inventory (Python, stdlib only) |
 | `sweeps/` | sweep files |

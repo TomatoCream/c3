@@ -16,6 +16,7 @@
 #include "media/aeron_media.hpp"
 #include "media/message.hpp"
 #include "media/shm_ring.hpp"
+#include "media/uws_media.hpp"
 
 #include <cstdio>
 #include <iostream>
@@ -24,6 +25,8 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <atomic>
 #include <unistd.h>
 #include <vector>
 
@@ -162,19 +165,8 @@ public:
     std::cout << "READY {\"tsc_hz\":" << uint64_t(clock_.hz())
               << ",\"perf_counters\":" << perf_opened_ << "}" << std::endl;
 
-    std::string cmd;
     uint64_t start_rt = 0, warmup_ns = 0, measure_ns = 0;
-    if (!(std::cin >> cmd >> start_rt >> warmup_ns >> measure_ns) || cmd != "START")
-      throw std::runtime_error("expected START <rt_ns> <warmup_ns> <measure_ns>");
-
-    // Sleep until 2 ms before the start, then spin.
-    for (;;) {
-      const uint64_t now = realtime_ns();
-      if (now >= start_rt)
-        break;
-      if (start_rt - now > 2'000'000)
-        usleep(useconds_t((start_rt - now - 2'000'000) / 1000));
-    }
+    wait_for_start(start_rt, warmup_ns, measure_ns);
     tsc0_ = rdtsc();
     warm_end_ = tsc0_ + clock_.from_ns(warmup_ns);
     meas_end_ = warm_end_ + clock_.from_ns(measure_ns);
@@ -194,7 +186,45 @@ public:
   }
 
 private:
+  // Reads START from the agent and waits for the start time. A uws writer must
+  // keep its event loop turning meanwhile (readers connect and handshake now).
+  void wait_for_start(uint64_t &start_rt, uint64_t &warmup_ns, uint64_t &measure_ns) {
+    std::atomic<int> got{0};
+    std::string cmd;
+    auto read_start = [&] {
+      if (!(std::cin >> cmd >> start_rt >> warmup_ns >> measure_ns) || cmd != "START")
+        got.store(-1);
+      else
+        got.store(1);
+    };
+    if (uws_pub_) {
+      std::thread t(read_start);
+      while (got.load() == 0) {
+        uws_pub_->pump();
+        usleep(200);
+      }
+      t.join();
+    } else {
+      read_start();
+    }
+    if (got.load() != 1)
+      throw std::runtime_error("expected START <rt_ns> <warmup_ns> <measure_ns>");
+    // Sleep until 2 ms before the start (pumping a uws loop), then spin.
+    for (;;) {
+      const uint64_t now = realtime_ns();
+      if (now >= start_rt)
+        break;
+      if (uws_pub_)
+        uws_pub_->pump();
+      else if (start_rt - now > 2'000'000)
+        usleep(useconds_t((start_rt - now - 2'000'000) / 1000));
+    }
+  }
+
   bool is_shm() const { return medium_ == "shm"; }
+  bool is_uws() const { return medium_ == "uws"; }
+  int ws_port(int writer) const { return int(a_.num("ws-port-base", 41100)) + writer; }
+  std::string ws_host() const { return a_.str("ws-host", "127.0.0.1"); }
   bool is_aeron() const { return medium_ == "aeron_ipc" || medium_ == "aeron_udp"; }
 
   std::string aeron_channel(int writer) const {
@@ -208,7 +238,7 @@ private:
   void setup_medium() {
     if (is_aeron())
       aeron_client_.init(a_.str("aeron-dir"));
-    else if (!is_shm())
+    else if (!is_shm() && !is_uws())
       throw std::runtime_error("unknown medium: " + medium_);
 
     if (role_ == "writer") {
@@ -225,6 +255,10 @@ private:
         c.commit = shm::parse_commit(a_.str("commit", "slot"));
         c.batch = uint32_t(a_.num("batch", 1));
         shm_pub_->init(shm::segment_name(run_id_, id_), c);
+      } else if (is_uws()) {
+        uws_pub_ = std::make_unique<uws::Publisher>();
+        uws_pub_->init(ws_host(), ws_port(id_), msg_size_, uint32_t(a_.num("batch", 1)),
+                       size_t(a_.num("ws-max-backpressure", 4 << 20)));
       } else {
         aeron_pub_ = std::make_unique<aeron::Publisher>();
         aeron_pub_->init(aeron_client_, aeron_channel(id_), stream_id(id_), msg_size_);
@@ -245,6 +279,10 @@ private:
         auto sub = std::make_unique<shm::Subscriber>();
         sub->init(shm::segment_name(run_id_, w), id_);
         shm_subs_.push_back(std::move(sub));
+      } else if (is_uws()) {
+        auto sub = std::make_unique<uws::Subscriber>();
+        sub->init(ws_host(), ws_port(w), msg_size_);
+        uws_subs_.push_back(std::move(sub));
       } else {
         auto sub = std::make_unique<aeron::Subscriber>();
         const bool fragmented = msg_size_ > size_t(a_.num("aeron-max-payload", 1376));
@@ -330,12 +368,19 @@ private:
   template <class Fill> PubResult publish(Fill &&fill) {
     if (shm_pub_)
       return shm_pub_->publish(msg_size_, fill);
+    if (uws_pub_)
+      return uws_pub_->publish(msg_size_, fill);
     return aeron_pub_->publish(msg_size_, fill);
   }
 
   void flush() {
     if (shm_pub_)
       shm_pub_->flush();
+    if (uws_pub_) {
+      uws_pub_->flush();
+      if (uws_pub_->max_buffered())
+        uws_pub_->pump();
+    }
   }
 
   void run_writer() {
@@ -408,6 +453,13 @@ private:
       while (rdtsc() < linger)
         aeron_client_.do_work();
     }
+    if (uws_pub_) { // drain what is still buffered for slow readers
+      const uint64_t linger = rdtsc() + clock_.from_ns(drain_ns_);
+      while (uws_pub_->max_buffered() && rdtsc() < linger)
+        uws_pub_->pump();
+      for (int i = 0; i < 1000; ++i)
+        uws_pub_->pump();
+    }
   }
 
   void on_message(StreamStats &s, const uint8_t *msg, size_t len) {
@@ -458,6 +510,8 @@ private:
         auto handler = [this, &s](const uint8_t *m, size_t l) { on_message(s, m, l); };
         if (is_shm())
           shm_subs_[i]->poll(handler, 64);
+        else if (is_uws())
+          uws_subs_[i]->poll(handler, 64);
         else
           aeron_subs_[i]->poll(handler, 64);
       }
@@ -560,6 +614,8 @@ private:
   std::unique_ptr<aeron::Publisher> aeron_pub_;
   std::vector<std::unique_ptr<shm::Subscriber>> shm_subs_;
   std::vector<std::unique_ptr<aeron::Subscriber>> aeron_subs_;
+  std::unique_ptr<uws::Publisher> uws_pub_;
+  std::vector<std::unique_ptr<uws::Subscriber>> uws_subs_;
 
   std::vector<StreamStats> streams_;
   std::vector<Row> rows_;

@@ -6,6 +6,16 @@
     flake-parts.url = "github:hercules-ci/flake-parts";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     systems.url = "github:nix-systems/default";
+    # uWebSockets (header-only C++) and the uSockets commit it pins as a submodule.
+    # Not in nixpkgs; built from source by CMake (UWS_SRC / USOCKETS_SRC).
+    uwebsockets = {
+      url = "github:uNetworking/uWebSockets/v20.81.0";
+      flake = false;
+    };
+    usockets = {
+      url = "github:uNetworking/uSockets/86097c490263ab662d62e8e7b541390bdec7d149";
+      flake = false;
+    };
   };
 
   outputs =
@@ -71,7 +81,11 @@
             inherit nativeBuildInputs buildInputs;
 
             # Configure CMake to use Ninja (and Mold on Linux)
-            cmakeFlags = [ "-GNinja" ]
+            cmakeFlags = [
+              "-GNinja"
+              "-DUWS_SRC=${inputs.uwebsockets}"
+              "-DUSOCKETS_SRC=${inputs.usockets}"
+            ]
               ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=mold"
               "-DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=mold"
@@ -107,6 +121,10 @@
               # libstdc++ wrapper, which mixes headers and fails to link.
               export CC=${llvmPkgs.libcxxClang}/bin/clang
               export CXX=${llvmPkgs.libcxxClang}/bin/clang++
+
+              # uWebSockets sources for the "uws" medium (read by CMakeLists.txt)
+              export UWS_SRC=${inputs.uwebsockets}
+              export USOCKETS_SRC=${inputs.usockets}
 
               # Benchmarks build with -march=native; let the cc-wrapper keep it.
               export NIX_ENFORCE_NO_NATIVE=0

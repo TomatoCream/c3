@@ -13,6 +13,6 @@ rate = 100000
 msg_size = 64
 
 [matrix]
-medium = ["shm", "aeron_ipc", "aeron_udp"]
+medium = ["shm", "aeron_ipc", "aeron_udp", "uws"]
 writers = [1]
 readers = [1]

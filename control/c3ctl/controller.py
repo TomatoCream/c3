@@ -256,6 +256,11 @@ class Controller:
             args["commit"] = p.get("commit", "slot")
             args["batch"] = int(p.get("batch", 1))
             args["slot-align"] = int(p.get("slot_align", 64))
+        elif p["medium"] == "uws":
+            args["batch"] = int(p["ws_batch"])
+            args["ws-max-backpressure"] = parse_size(p["ws_max_backpressure"])
+            args["ws-host"] = "127.0.0.1"
+            args["ws-port-base"] = int(p["ws_port_base"])
         else:
             args["aeron-dir"] = aeron_dir
             args["aeron-max-payload"] = int(p["mtu"]) - 32
@@ -322,6 +327,8 @@ def describe(p: dict[str, Any]) -> str:
             extra += f" align{p['slot_align']}"
     elif p["medium"].startswith("aeron"):
         extra = f" {p['threading']}"
+    elif p["medium"] == "uws" and int(p.get("ws_batch", 1)) != 1:
+        extra = f" batch{p['ws_batch']}"
     return f"{p['medium']}{extra} {p['writers']}x{p['readers']} {p['msg_size']}B rate={p['rate']} {p['placement']}"
 
 

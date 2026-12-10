@@ -20,7 +20,7 @@ These words mean the same thing everywhere in the plan and in the code.
 
 | Term      | Meaning                                                                                    |
 |-----------+--------------------------------------------------------------------------------------|
-| Medium    | How the bytes travel: =shm= (our ring), =aeron_ipc=, =aeron_udp=, and later plain =tcp= / =udp= baselines |
+| Medium    | How the bytes travel: =shm= (our ring), =aeron_ipc=, =aeron_udp=, =uws= (WebSocket), and later plain =tcp= / =udp= baselines |
 | Writer    | A process that publishes one stream (one shm segment, or one Aeron stream id)           |
 | shm segment | POSIX shared memory (=shm_open=) under =/dev/shm=: RAM-backed tmpfs, never a disk file |
 | Reader    | A process that subscribes to one or more streams                                         |
@@ -307,6 +307,29 @@ messages larger than the MTU. Compare driver threading modes =DEDICATED= vs. =SH
 - What does the driver cost compared with our direct ring (an extra hop, extra cores)?
 - How many cores does a tuned setup actually need: workers + driver threads + agent?
 
+** DONE Phase 5b: M x N over WebSocket (=uws= medium)
+Code: =src/media/uws_media.hpp=, =src/media/us_pump.c=. uWebSockets v20.81.0 + uSockets (flake inputs,
+not in nixpkgs), no TLS, no compression.
+- Writer: a uWS server per writer (port =ws_port_base= + id); every reader gets every message.
+  The writer turns the uWS event loop itself with non-blocking passes (=c3_us_loop_pump=, a copy
+  of uSockets' epoll loop body with a zero timeout), so it busy-spins like the other media.
+  =ws_batch= messages are corked into one write per reader; =ws_max_backpressure= bytes per reader
+  before the writer backs off.
+- Reader: uWS has no client (=ClientApp.h= is a stub), so a minimal RFC 6455 client: blocking
+  connect + handshake, then non-blocking =recv= and in-place frame parsing.
+*** Results (=sweeps/uws-2x2.toml=, loopback TCP)
+| 64 B, 1 x 1          | 100k msgs/s p50 | max rate        |
+|----------------------+-----------------+-----------------|
+| unbatched, same CCD  | 4.5 µs          | 0.31 M/s        |
+| batch 64, same CCD   | 4.5 µs          | 13.6 M/s (6.5 µs) |
+| unbatched, cross CCD | 9.1 µs          | 0.18 M/s        |
+| batch 64, cross CCD  | 9.1 µs          | 8.1 M/s (10.5 µs) |
+2 x 2, 64 B, batch 64, max rate: 28.6 M/s same CCD, 18.7 M/s cross CCD.
+- One WebSocket send = one TCP syscall of ~3-5 µs on loopback, so unbatched the writer tops out at
+  ~300k sends/s. With 2 readers across CCDs that is below 2 x 100k, and paced runs queue up
+  (p50 ~100 ms in =uws 1x2 cross_ccd=): the writer is saturated, not broken.
+- Batching (corking) is what makes it usable: ~40x the throughput.
+
 ** TODO Phase 6: Network as a medium
 The same M x N scenarios with writers and readers on different hosts.
 *** Steps, in order
@@ -356,6 +379,21 @@ batch); reader updates its cursor every K messages.
 Batching recovers most of the cross-CCD loss at ~1 µs latency instead of Aeron's ~1 ms.
 At 100k msgs/s all settings are within a few ns at p50 (~55-60 ns same CCD, ~95 ns cross).
 Same-CCD max rate stays ~68 M/s for every setting: the writer is the limit there.
+*** DONE 1 KiB messages (=sweeps/shm-1k.toml=)
+1 x 1, 1024 B, block. Max rate, M msgs/s (reader p50):
+| Ring setting          | Same CCD       | Cross CCD          |
+|-----------------------+----------------+--------------------|
+| slot, align 64        | 16.1 (252 µs)  | 4.55 (535 ns)      |
+| batch 8               | 16.3           | 5.45 (1.4 µs)      |
+| batch 64              | 16.3           | *7.24* (6.5 µs)    |
+| slot, align 1024      | 11.9           | 6.57 (614 µs)      |
+| batch 8, align 1024   | 8.0            | 6.67 (598 µs)      |
+| aeron_ipc             | 12.1 (516 µs)  | 5.37 (1.3 µs)      |
+At 100k msgs/s, p50: same CCD slot 112 ns, batch 8 78 ns, Aeron 121 ns; cross CCD slot 351 ns,
+batch 64 217 ns, Aeron 375 ns.
+- Same CCD at max rate ~16 M/s x 1 KiB = ~16.5 GB/s: the writer's fill + copy is the limit.
+- 1 KiB alignment hurts: 2 KiB slots put every message on the same few L1/L2 cache sets.
+- Batching still helps across CCDs (+60%), at a few µs of latency.
 *** TODO Remaining
 - [ ] =perf c2c= needs =kernel.perf_event_paranoid= <= 0 (Nix config); =stat= and =record= work at 2.
 - [ ] Why the writer tops out at ~68 M/s on the same CCD (profile it).
@@ -365,6 +403,8 @@ Everything in the phases above that is not marked DONE, collected in one place.
 - Memory (phases 1-2): code is done but the full run (=just mem=) has not been run yet;
   copy kernel in thread scaling; multi-threaded write methods; =MAP_HUGETLB= (no huge pages
   reserved) and THP on tmpfs (=huge=always= mount); the =-DC3_NATIVE=OFF= control build.
+- uws: TLS and permessage-deflate are compiled out; readers are our own client, not uWS;
+  only one host (127.0.0.1).
 - shm medium: wake-up by =futex= / =eventfd= (busy-poll only); variable message sizes
   (one size per run); =read_mode = copy= exists but no sweep uses it yet.
 - Aeron: choosing =offer= vs =tryClaim= by hand (picked by message size); =SHARED= threading
@@ -478,3 +518,4 @@ results/    run output (git-ignored)
 | 2026-12-11 | Implemented perf modes: =off=, =counters=, =stat=, =record= | =c2c= and =sched= need a lower =perf_event_paranoid= |
 | 2026-12-11 | Repo published: github.com/TomatoCream/c3 (public)          | User's request |
 | 2026-12-11 | shm ring gets =commit= (slot / batch), =batch=, =slot_align= knobs | User asked whether the 64 B hand-off can be bigger |
+| 2026-12-11 | New medium =uws=: uWebSockets server + minimal own client   | User's request; uWS has no client |
