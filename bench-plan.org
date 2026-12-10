@@ -1,0 +1,404 @@
+#+TITLE: Memory, IPC & Network Benchmark Plan
+#+DATE: 2026-12-11
+#+STARTUP: overview
+#+TODO: TODO NEXT WAIT | DONE DROPPED
+
+* Goal
+Measure this machine's memory system, then the cost of moving messages from M writers to
+N readers over different *media*: plain shared memory, Aeron IPC, and later Aeron over the network.
+Find the bottleneck at each step, and explain it with hardware counters, not guesses.
+
+Questions to answer:
+1. *Bandwidth*: how many GB/s for read, write and copy, at each level of the hierarchy?
+2. *Latency*: how many ns to reach L1, L2, L3 and DRAM?
+3. *Working set*: where are the cache-size cliffs?
+4. *Thread scaling*: how many threads saturate DRAM? What does crossing CCDs cost?
+5. *Messaging cost (M x N)*: latency and throughput for M writers and N readers, per medium and per placement.
+
+* Concepts
+These words mean the same thing everywhere in the plan and in the code.
+
+| Term      | Meaning                                                                                    |
+|-----------+--------------------------------------------------------------------------------------|
+| Medium    | How the bytes travel: =shm= (our ring), =aeron_ipc=, =aeron_udp=, and later plain =tcp= / =udp= baselines |
+| Writer    | A process that publishes one stream (one shm file, or one Aeron stream id)              |
+| Reader    | A process that subscribes to one or more streams                                         |
+| Scenario  | M writers x N readers + which reader subscribes to which writer (default: all to all)  |
+| Placement | Where each process runs: host + CPU core                                                 |
+| Topology  | The set of hosts, their addresses and their NICs                                         |
+| Run       | One scenario on one medium with one placement and one parameter set, for a fixed time   |
+| Sweep     | A list of runs generated from a matrix of parameters                                     |
+| Node      | A host running a node agent (see [[*Architecture][Architecture]])                    |
+
+The key idea: the *scenario* stays the same and the *medium* is swappable. The same 2 x 4
+scenario runs over =shm=, then =aeron_ipc=, then =aeron_udp= on loopback, then =aeron_udp= across
+the LAN. The results are directly comparable.
+
+* Machine (n1n1)
+This table was filled in by hand on 2026-12-11. From Phase 3 on, the node agent collects these facts
+automatically for every host (see [[*Machine inventory][Machine inventory]]); this table is only a summary.
+
+| Item          | Value                                                            |
+|---------------+------------------------------------------------------------------|
+| CPU           | AMD Ryzen 9 7945HX (Zen 4), 16C / 32T, 1 socket, 1 NUMA node     |
+| L1d           | 32 KiB per core                                                  |
+| L2            | 1 MiB per core                                                   |
+| L3            | 32 MiB per CCD, 2 CCDs (64 MiB total)                            |
+| CCD 0 CPUs    | 0-7, 16-23                                                       |
+| CCD 1 CPUs    | 8-15, 24-31                                                      |
+| SMT siblings  | cpu N and cpu N+16 (e.g. 0 and 16)                               |
+| ISA           | AVX2, AVX-512 (F/BW/VL/...), ERMS, FSRM, clflushopt, clwb, clzero |
+| TSC           | constant_tsc + nonstop_tsc: safe to compare rdtsc across cores   |
+| RAM           | 92 GiB (DDR5; speed still to record: =sudo dmidecode -t memory=) |
+| /dev/shm      | tmpfs, 47 GiB                                                    |
+| THP           | =always=                                                         |
+| Governor      | =performance=                                                    |
+| Network       | =bond0= (active-backup over =eth0=), MTU 9000, 192.168.240.10/20 |
+| Toolchain     | clang / LLVM 21, libc++, CMake + Ninja (repo flake)              |
+| Aeron         | nixpkgs =aeron-cpp= 1.50.2; =aeronmd= (C media driver) already on the system |
+| perf          | installed; =kernel.perf_event_paranoid = 2= (see [[*Measurement and perf][perf]]) |
+| Notebook      | marimo installed                                                 |
+
+The CCD split matters most here. Two cores on the same CCD share an L3.
+Cores on different CCDs talk over Infinity Fabric, which is much slower.
+Every run records which CCD each process runs on.
+
+* Architecture
+#+begin_example
+                    control plane (TCP, JSON lines; never on measured cores)
+   +------------+  ------------------------------------------------------+
+   | controller |  sweep file -> runs -> send to agents -> collect results |
+   +------------+  ------------------------------------------------------+
+         |                         |                         |
+   +-----v------+            +-----v------+            +-----v------+
+   | node agent |            | node agent |            | node agent |
+   |  (n1n1)    |            |  (host B)  |            |  (host C)  |
+   +-----+------+            +-----+------+            +-----+------+
+         | spawns, pins, waits     |                         |
+   writers / readers         readers / writers          ...
+   aeronmd (C driver)        aeronmd
+         \__________ data plane (the medium under test) _____/
+#+end_example
+
+** Controller
+- Reads a sweep file (TOML), expands it into runs, and drives them one at a time.
+- For each run, tells every node what to start, then steps all of them through the run
+  states together (see below), collects the results, and starts the next run.
+- Writes one results directory per run (see [[*Results and plots][Results and plots]]).
+- Can resume a sweep: skip runs whose results already exist.
+
+** Node agent
+- One per host, a long-running process. Listens on the control port.
+- On command: start the media driver, create shm, spawn writer and reader processes pinned to
+  the given cores, report readiness, forward the start signal, collect result files, clean up.
+- Collects the machine inventory when it starts and when asked (see [[*Machine inventory][Machine inventory]]).
+- Reports a short host-state snapshot with every run: governor, boost, THP, current CPU
+  frequencies, temperatures, load from other processes.
+- Runs on a core that no run uses (e.g. cpu 31), so it doesn't disturb the measurement.
+
+** Run states (the same for every medium)
+| State    | What happens                                                                        |
+|----------+-------------------------------------------------------------------------------------|
+| PREPARE  | agents start drivers, create shm / Aeron streams, spawn workers, pre-touch memory   |
+| READY    | every worker reports it is connected and waiting (barrier)                          |
+| WARMUP   | traffic flows; results are recorded but marked as warm-up                           |
+| MEASURE  | traffic flows for the run's duration; this is the data that counts                  |
+| DRAIN    | writers stop; readers finish and count losses                                        |
+| COLLECT  | agents send result files to the controller                                           |
+| CLEANUP  | kill workers, stop drivers, delete shm files; verify nothing is left over           |
+Readers start before writers. The start is a timestamp in the future, not "now", so workers
+on different hosts begin together.
+
+** Control plane rules
+- Keep it separate from the data plane: different port, and ideally a different NIC or VLAN
+  when on the network. It must never share cores with measured processes.
+- Keep it boring: TCP + JSON lines is enough. Do not use Aeron for control, or a control bug
+  will look like an Aeron result.
+- Each command and reply carries the run id, so a late reply from an old run can't be mistaken
+  for the current one.
+
+** Language split
+- *Workers* (writers, readers, the shm ring, Aeron clients): C++. This is the hot path.
+- *Controller and agent*: C++ or Python. They are not on the hot path. (Leaning: Python, since
+  it shares the language of the marimo notebooks and spawning processes is easy. Open question.)
+
+* Machine inventory
+Every result must say exactly which hardware and settings produced it. The node agent collects
+this automatically, so nobody has to remember to write it down.
+
+** When it is collected
+- When the agent starts, and again at the start of every sweep.
+- The controller stores one =hosts/<host>.json= per sweep, plus a hash of its contents.
+- Every =run.json= refers to the hosts it used by name and hash.
+- If a host's inventory changes during a sweep (BIOS change, new kernel, governor changed), the
+  controller warns and marks the affected runs.
+
+** What is collected
+| Area            | Facts                                                                                  | Source                                                     |
+|-----------------+----------------------------------------------------------------------------------------+------------------------------------------------------------|
+| Identity        | hostname, machine/board model, BIOS vendor + version + date                             | =/sys/class/dmi/id/*=                                      |
+| OS              | distro + version, kernel version + command line, NixOS generation / flake revision      | =/etc/os-release=, =uname -a=, =/proc/cmdline=             |
+| CPU             | model, microcode, sockets, cores, threads, flags (AVX-512, ERMS, FSRM ...)              | =lscpu -J=, =/proc/cpuinfo=                                |
+| CPU topology    | which CPUs share an L3 (CCDs), SMT sibling pairs, NUMA nodes                            | =/sys/devices/system/cpu/cpu*/topology/=, =cache/index*/= |
+| Caches          | size, line size, associativity, sharing for each level                                  | =/sys/devices/system/cpu/cpu*/cache/index*/=               |
+| Frequency       | governor, min / max / base, boost on or off, energy-performance preference              | =/sys/devices/system/cpu/cpufreq/=                         |
+| Memory          | total size; per DIMM: size, type (DDR4/DDR5), rated and configured speed, channel / slot, manufacturer, part number | =dmidecode -t memory= (needs root) |
+| Memory settings | THP mode and defrag, huge pages reserved (2 MiB, 1 GiB), swap, =/dev/shm= size           | =/sys/kernel/mm/=, =/proc/meminfo=                         |
+| Security        | CPU vulnerability mitigations (they change syscall and context-switch cost)             | =/sys/devices/system/cpu/vulnerabilities/=                 |
+| Network         | per NIC: model, driver + firmware, link speed, duplex, MTU, addresses, bond setup, ring sizes, coalescing, offloads, number of queues, IRQ to CPU mapping, PCIe link width + speed | =ip -j addr=, =ethtool -i/-g/-c/-k/-l=, =/proc/interrupts=, =lspci -vv= |
+| Network sysctls | =net.core.rmem_max=, =wmem_max=, =netdev_max_backlog=, busy-poll settings             | =/proc/sys/net/=                                           |
+| Time            | clock source, chrony / PTP state and offset                                             | =/sys/devices/system/clocksource/=, =chronyc tracking=     |
+| Kernel knobs    | =perf_event_paranoid=, =isolcpus= / =nohz_full= if set, IRQ balancing on or off          | =/proc/sys/kernel/=, =/proc/cmdline=                       |
+| Software        | compiler version, libc++ version, Aeron version, git commit + dirty flag of this repo   | build-time constants baked into the binaries               |
+| Measured        | TSC frequency, plus a quick self-test: one bandwidth and one latency number             | our own code                                               |
+
+** Rules
+- Missing permission is not an error: record the field as =unavailable= with the reason
+  (e.g. =dmidecode= without root). Memory speed needs root, so the agent either runs a small
+  allow-listed =sudo dmidecode= or we pre-generate the DIMM list once per host.
+- Store the raw command output next to the parsed JSON, so a field we didn't think of can
+  still be found later.
+- The quick self-test catches a machine that is misbehaving (thermal throttling, wrong
+  governor) before a whole sweep runs on it.
+- The marimo notebooks show the inventory beside every comparison, and warn when compared
+  runs come from hosts with different inventories.
+
+* Sweep file (sketch)
+#+begin_src toml
+[topology.hosts.n1n1]
+addr = "192.168.240.10"
+control_port = 7000
+agent_cpu = 31
+
+[topology.hosts.t1n1]           # when we go over the network
+addr = "192.168.240.x"
+control_port = 7000
+agent_cpu = 7
+
+[sweep]
+medium        = ["shm", "aeron_ipc", "aeron_udp"]
+writers       = [1, 2, 4]       # M
+readers       = [1, 2, 4, 8]    # N
+subscribe     = "all"           # or an explicit map: reader -> [writer ids]
+msg_size      = [64, 256, 4096, 65536]
+rate          = ["max", 1_000_000, 100_000]   # msgs/s per writer; "max" = as fast as possible
+duration_s    = 10
+warmup_s      = 2
+repeats       = 3
+placement     = ["same_ccd", "cross_ccd", "smt_sibling", "spread"]
+perf          = "counters"      # off | counters | stat | record | c2c
+
+[aeron]
+driver_profile = "low_latency"  # see the Aeron section
+#+end_src
+The controller turns =placement= names into exact CPU lists using the topology above,
+and records the exact cores in each run's results.
+
+* Phases
+** TODO Phase 0: Harness and hygiene
+- [ ] Timer: =rdtsc= / =rdtscp= with the TSC frequency measured at startup; cross-check against =std::chrono::steady_clock=.
+- [ ] =DoNotOptimize= / =ClobberMemory= helpers, so the compiler can't delete measured loops.
+- [ ] Warm-up, then N repetitions; never report a single run.
+- [ ] Pinning helper (=pthread_setaffinity_np=); refuse to run unpinned.
+- [ ] Latency recording with HdrHistogram (one per interval, one per run).
+- [ ] Interval reporter: every 100 ms, emit a time-series row (see [[*Results and plots][Results and plots]]).
+- [ ] Build flags: =-O3 -march=native=, and a =-O3= build without =-march= as a control.
+
+** TODO Phase 1: Memory hierarchy, single process
+*** Working-set sweep (bandwidth)
+- Sizes: 4 KiB to 4 GiB, doubling (plus a few points just around 32 KiB, 1 MiB, 32 MiB, 64 MiB).
+- Kernels: read (sum), write (fill), copy, read-modify-write.
+- Expect clear steps at L1 / L2 / L3 / DRAM.
+*** Latency (pointer chasing)
+- Randomly permuted linked list, one pointer per cache line, same size sweep.
+- Variants: random vs. sequential order (shows the prefetcher), 4 KiB vs. 2 MiB pages (shows the TLB).
+*** Thread scaling
+- Fixed 1 GiB buffer, threads = 1, 2, 4, 8, 16, 32.
+- Placements: pack one CCD first, spread across CCDs, with and without SMT siblings.
+
+** TODO Phase 2: Ways to write into shm
+Same buffer and size; swap only the method. Time the first touch (page faults) separately from later touches.
+*** How the region is created
+- [ ] =shm_open= + =ftruncate= + =mmap(MAP_SHARED)= (baseline)
+- [ ] =memfd_create= + =mmap=
+- [ ] =shmget= / =shmat= (System V)
+- [ ] =MAP_HUGETLB= / hugetlbfs (2 MiB pages); THP on tmpfs (=huge=always= mount option)
+- [ ] Pre-faulted: =MAP_POPULATE=, =madvise(MADV_WILLNEED)=, =mlock=
+*** How the bytes are stored
+- [ ] Byte loop, =uint64_t= loop, unrolled x4 / x8, chunked (block = L1 / L2)
+- [ ] =memset= / =memcpy=, =std::fill= / =std::copy=
+- [ ] AVX2 and AVX-512 intrinsics
+- [ ] Non-temporal stores (=_mm512_stream_si512=) + =_mm_sfence=
+- [ ] =rep stosb= / =rep movsb=
+- [ ] =pwrite= on the shm fd (syscall path, for comparison)
+- [ ] Multi-threaded versions of the best two methods
+The winner here becomes the copy routine inside the =shm= medium.
+
+** TODO Phase 3: Control plane, local only
+Build the controller and node agent now, with one node (n1n1), so every later phase uses them.
+- [ ] Machine inventory collector (see [[*Machine inventory][Machine inventory]]); run it on n1n1 and check every field.
+- [ ] Controller: read a sweep file, expand runs, drive the run states, write results.
+- [ ] Agent: spawn and pin workers, barrier, start at a timestamp, collect files, clean up.
+- [ ] A dummy medium (writer sleeps, reader counts) to test the run states end to end.
+- [ ] Failure handling: a worker crashes or hangs -> run marked failed, cleanup still happens, sweep continues.
+
+** TODO Phase 4: M x N over the =shm= medium
+One shm file per writer: a ring buffer, many readers.
+*** Design
+- Ring layout: a header with the writer's sequence number on its own 64 B line, then slots.
+  Each reader keeps its own cursor in a padded 64 B line (no false sharing).
+- Slow reader policy, both implemented and selectable:
+  - *overwrite*: the writer never waits; readers detect being lapped with a per-slot sequence number (seqlock style). Lowest latency, can lose messages.
+  - *block*: the writer waits for the slowest reader. Lossless; matches Aeron's behaviour.
+- Readers with several streams: poll all subscribed rings round-robin; record time spent per ring.
+- Notification: busy-poll first. Later: =futex=, =eventfd=.
+*** Measurements
+- One-way latency: writer stamps =rdtsc= in the message; reader subtracts on arrival (same host only).
+- Throughput per writer, per reader, and in total; lapped / lost counts.
+- Sweep M and N, message size, rate, placement.
+- Interference: compare each writer's numbers with M = 1 vs. M > 1.
+
+** TODO Phase 5: M x N over the =aeron_ipc= medium
+Same scenarios and measurements as Phase 4; only the medium changes.
+*** Mapping
+| Scenario part            | Aeron                                                       |
+|--------------------------+-------------------------------------------------------------|
+| Writer i                 | one publication on =aeron:ipc=, stream id 1000 + i          |
+| Reader j subscribes to i | one subscription per subscribed stream id                   |
+| Slow reader              | back pressure: =offer()= / =tryClaim()= returns =BACK_PRESSURED= |
+*** Media driver: C driver (=aeronmd=), tuned for low latency
+One driver per host, started by the agent before the run and stopped after.
+Settings to start from (check every name against =aeronmd= docs for 1.50 before using):
+| Setting                          | Value                    | Why                                    |
+|----------------------------------+--------------------------+----------------------------------------|
+| =AERON_DIR=                      | =/dev/shm/aeron-<run>=   | log buffers on tmpfs; a fresh dir per run |
+| =AERON_THREADING_MODE=           | =DEDICATED=              | separate conductor / sender / receiver threads |
+| idle strategies                  | =noop= or =spin=         | never sleep                            |
+| CPU affinity for each driver thread | dedicated cores, same CCD as the workers they serve | no migration, no sharing |
+| =AERON_TERM_BUFFER_SPARSE_FILE=  | =false=                  | no page faults during the run          |
+| =AERON_PRE_TOUCH_MAPPED_MEMORY=  | =true=                   | same reason                            |
+| IPC / UDP term buffer length     | sweep: 64 KiB to 64 MiB  | ring size affects back pressure and cache fit |
+| =AERON_MTU_LENGTH=               | sweep, up to 8 KiB+ with MTU 9000 | fewer fragments for big messages |
+| socket buffers (UDP)             | large; needs =net.core.rmem_max= raised through Nix | avoid drops |
+Client side: busy-spin poll loops, =tryClaim= for small messages, fragment assembler only for
+messages larger than the MTU. Compare driver threading modes =DEDICATED= vs. =SHARED= once.
+*** Questions
+- What does the driver cost compared with our direct ring (an extra hop, extra cores)?
+- How many cores does a tuned setup actually need: workers + driver threads + agent?
+
+** TODO Phase 6: Network as a medium
+The same M x N scenarios with writers and readers on different hosts.
+*** Steps, in order
+1. [ ] =aeron_udp= on loopback: the network stack's cost without the wire.
+2. [ ] Add a second node (agent on another host); record its CPU, NIC, link speed, MTU.
+3. [ ] =aeron_udp= unicast between two hosts.
+4. [ ] N readers on several hosts: UDP multicast vs. multi-destination unicast (MDC).
+5. [ ] M writers on several hosts, readers subscribing to all of them.
+*** Topology
+Every run records, per process: host, core, NIC, and path (loopback, same switch, through the router).
+Placement names gain a host part, e.g. =writer@n1n1:ccd0, reader@t1n1:any=.
+*** Baselines
+- Plain TCP and UDP sockets with the same messages (=tcp= / =udp= media).
+- =iperf3= for raw bandwidth; =sockperf= or =netperf= for round-trip latency.
+*** Measuring time across hosts
+- Clocks on different hosts are not synchronised. Measure round trip (ping-pong) / 2 by default.
+- One-way latency across hosts only with PTP (or at least chrony against the same source),
+  and the run then records the measured clock offset.
+*** Tuning to try (one at a time)
+- Socket buffers, MTU, interrupt coalescing (=ethtool -C=), IRQ affinity vs. pinned cores,
+  busy polling (=SO_BUSY_POLL=). Kernel bypass (AF_XDP, DPDK) is out of scope for now.
+
+** TODO Phase 7: Find the bottleneck
+Use the perf modes below on runs whose numbers look wrong or interesting.
+
+* Results and plots
+Grafana-style plots, built in marimo from files the workers write.
+
+** Per run, one directory: =results/<sweep>/<run_id>/=
+| File                 | Contents                                                                   |
+|----------------------+-----------------------------------------------------------------------------|
+| =run.json=           | full run spec, exact cores, hosts (name + inventory hash), git commit, host-state snapshot, driver settings |
+| =timeseries.csv=     | one row per worker per 100 ms interval (below)                             |
+| =hist/<worker>.hgrm= | full-run HdrHistogram for exact percentiles and merging                    |
+| =perf/=              | perf output, if a perf mode was on                                         |
+| =status=             | ok / failed + reason                                                        |
+
+** Time-series columns (long format, easy to plot)
+| Column         | Example                                 |
+|----------------+-----------------------------------------|
+| run_id         | s01-r0042                               |
+| t_ns           | time since run start                    |
+| phase          | warmup / measure / drain                |
+| host, cpu      | n1n1, 9                                 |
+| role, id       | reader, 3                               |
+| stream         | 1001                                    |
+| msgs, bytes    | in this interval                        |
+| lat_p50 / p99 / p999 / max | ns, this interval only      |
+| backpressure, lost | counts in this interval             |
+| cycles, instructions, llc_miss, dtlb_miss | PMU deltas, if counters are on |
+The controller also writes =results/<sweep>/runs.csv=: one row per run with its parameters and
+headline numbers, to filter and compare runs in the notebook, and =results/<sweep>/hosts/=
+with each host's inventory (=<host>.json= plus the raw command output).
+
+** marimo notebooks
+- Load with polars; plot with altair or plotly (time on the x axis, like Grafana panels).
+- Notebooks to make: one run over time; compare media; M x N heatmap; placement comparison;
+  memory-hierarchy curves from Phases 1-2; host inventory side by side.
+- Convert CSV to Parquet in the notebook if the files get big.
+
+* Measurement and perf
+Profiling disturbs the thing it measures. So every run has a perf mode, recorded in =run.json=,
+and the headline numbers come only from runs with =off= or =counters=.
+
+| Mode       | What it does                                                         | Cost      | Use for |
+|------------+----------------------------------------------------------------------+-----------+---------|
+| =off=      | nothing                                                              | none      | headline numbers |
+| =counters= | in-process =perf_event_open= counting; read deltas every interval into =timeseries.csv= | very low  | default; counters on the same time axis as latency |
+| =stat=     | agent wraps each worker in =perf stat= (or a broader event list)     | low       | whole-run totals, AMD metric groups (=perf stat -M=) |
+| =record=   | =perf record -g= on selected workers -> flame graphs                 | medium-high | where do the cycles go? |
+| =c2c=      | =perf c2c record=                                                    | high      | cache-line ping-pong / false sharing in the =shm= medium |
+| =sched=    | =perf sched= / =perf trace=                                         | high      | wakeups, migrations, futex / eventfd modes |
+Check once that =counters= mode really is cheap: run the same scenario with =off= and =counters= and compare.
+
+Network runs also sample, per interval: =ethtool -S= NIC counters, =/proc/interrupts=,
+=/proc/net/softnet_stat=, and UDP drop counters (=/proc/net/snmp=).
+
+Permissions: =kernel.perf_event_paranoid= is 2, so only user-space counting of our own processes
+works. Kernel events, =c2c= and system-wide modes need it at -1 or 0, set through the Nix
+configuration (=boot.kernel.sysctl=), not by hand.
+
+* Proposed repo layout
+#+begin_example
+src/
+  common/   timer, pinning, histogram, interval reporter, perf_event wrapper
+  mem/      phase 1 kernels (bandwidth, pointer chase, scaling)
+  shmwrite/ phase 2 methods
+  media/    medium interface + shm, aeron_ipc, aeron_udp, tcp, udp
+  worker/   writer and reader executables (any medium)
+control/    controller, node agent, machine inventory collector
+sweeps/     sweep TOML files
+notebooks/  marimo notebooks
+results/    run output (git-ignored)
+#+end_example
+
+* Open questions
+- [ ] Controller and agent in Python or C++? (Leaning: Python.)
+- [ ] Our own harness for Phases 1-2, or Google Benchmark / nanobench? (Workers in Phases 4-6 need our own either way.)
+- [ ] Readers: copy each message out, or only read / checksum it in place?
+- [ ] Turbo boost on or off for headline runs?
+- [ ] Second and third hosts for the network phase: which machines, NICs, link speeds? Same switch?
+- [ ] PTP for one-way network latency, or round trip / 2 only?
+- [ ] Commit summary results (=runs.csv=) to git, or keep everything local?
+- [ ] Memory speed needs root (=dmidecode=): allow-listed sudo for the agent, or a DIMM list generated once per host?
+
+* Decision log
+| Date       | Decision                                                    | Why                                   |
+|------------+-------------------------------------------------------------+---------------------------------------|
+| 2026-12-11 | Scope = bandwidth, latency, working set, IPC, thread scaling | User's goals                         |
+| 2026-12-11 | One general M x N scenario (writers each own a stream)      | Replaces fixed 1xN and 2xN scenarios |
+| 2026-12-11 | The transport is a swappable "medium": shm, aeron_ipc, aeron_udp, tcp/udp | Same scenario, comparable results |
+| 2026-12-11 | Aeron uses the C media driver (=aeronmd=), tuned for low latency | User's choice                    |
+| 2026-12-11 | Controller + node agents with a separate control plane      | Run sweeps across hosts; return results; start the next run |
+| 2026-12-11 | Results = per-interval time series + HdrHistogram, plotted in marimo | Grafana-style plots, user's tool |
+| 2026-12-11 | Every run has a perf mode; headline numbers only with off / counters | Profiling disturbs results   |
+| 2026-12-11 | Agents collect a machine inventory automatically; every run links to it | Results must name the hardware and settings that produced them |
