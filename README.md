@@ -4,9 +4,10 @@ The plan lives in `bench-plan.org`. In short: measure the memory hierarchy, then
 M writers x N readers over swappable media (`shm`, `aeron_ipc`, `aeron_udp`, `uws`).
 
 ```sh
-just test                        # unit tests (histogram, shm ring)
+just test                        # unit tests: histogram, shm ring, placement, sweep expansion
 just sweep sweeps/smoke.toml     # 1x1 on every medium, ~10 s
 just sweep sweeps/local-2x2.toml # up to 2x2, ~10 min
+just sweep sweeps/all.toml       # every sweep above as one: 264 runs, ~25 min
 just mem QUICK=--quick           # memory hierarchy + shm write methods
 just notebook                    # marimo: plots of everything in results/
 just dimms                       # once per host, needs sudo: DIMM speeds for the inventory
@@ -18,7 +19,8 @@ just dimms                       # once per host, needs sudo: DIMM speeds for th
 | `src/media/` | `shm_ring.hpp` (our ring), `aeron_media.hpp` (Aeron C client), `uws_media.hpp` (uWebSockets server + minimal client) |
 | `src/mem/membench.cpp` | `c3_membench`: bandwidth, latency, thread scaling, shm write methods |
 | `control/c3ctl/` | controller, node agent, machine inventory (Python, stdlib only) |
-| `sweeps/` | sweep files |
+| `sweeps/` | sweep files (`all.toml`: one `[[block]]` per sweep) |
+| `control/tests/` | controller tests (stdlib `unittest`); `topos.py` builds Intel, Xeon, EPYC, Graviton topologies |
 | `notebooks/results.py` | marimo notebook |
 | `results/` | output, committed: one folder per sweep (`runs.csv`, `hosts/`, one folder per run) |
 

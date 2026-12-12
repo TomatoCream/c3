@@ -1,0 +1,265 @@
+#+TITLE: c3 notes: sweeps, CPU topology, GPUs, AWS
+#+DATE: 2026-12-12
+#+STARTUP: overview
+
+Questions asked while planning the next sweeps, with the answers. Figures for
+n1n1 come from this repo (inventory, =bench-plan.org=). Figures for other CPUs
+and AWS are from memory and marked /expected/: check them on the real host
+(=just inventory=) before relying on them.
+
+* Open work
+** DONE Sweep files made of several blocks (=[[block]]=)
+CLOSED: [2026-12-12] =sweeps/all.toml=: 264 runs (272 minus 8 shared by two files).
+One file = union of blocks, each with its own =[matrix]= and =[medium.*]=.
+=sweeps/all.toml= would then cover the six existing sweeps: ~268 runs, ~25 min,
+one =runs.csv=. ~15 lines in =load()= in =control/c3ctl/sweep.py=; a file
+without blocks counts as one block.
+** TODO Fan-out sweep: 1 writer -> 1, 2, 4, 7 readers
+All four media, =same_ccd= and =cross_ccd= where they fit. ~60 runs, ~5 min.
+** TODO Skip runs that don't fit instead of failing them
+Status =skipped: needs 65 cores, host has 15=. One sweep file then gives the
+longest curve each host can manage (Ryzen, Intel laptop, AWS =48xlarge=).
+** DONE Name placements by what is shared, not by vendor
+CLOSED: [2026-12-12] =same_l3= / =cross_l3= done (old names are aliases); =same_l2=, =cross_numa= still to do.
+=same_l2=, =same_l3=, =cross_l3=, =cross_numa=, =smt_sibling=. Keep
+=same_ccd= / =cross_ccd= as aliases so existing results stay valid.
+** TODO Record core types in the inventory
+Intel hybrid: =/sys/devices/cpu_core/cpus= vs =/sys/devices/cpu_atom/cpus=.
+ARM big.LITTLE: =cpu_capacity=. Add =cores = "fast" | "slow" | "any"=.
+** TODO SMT placement for 1 -> 8, 16 readers
+Readers on SMT siblings and both CCDs: up to ~1 -> 29. Sibling sharing skews
+the numbers; that is itself worth measuring.
+** TODO Core-to-core latency matrix in =c3_membench=
+Bounce one cache line between every CPU pair; the CCD boundary shows as blocks.
+** MAYBE =gpu= medium
+GPU writes into pinned host memory, a CPU reader polls it. Measures the PCIe
+cost directly (expected ~1 us).
+
+* Tests
+=just test= runs the C++ tests and =control/tests/= (stdlib =unittest=, via CTest
+=py_control=).
+- =test_placement.py= :: invariants over every placement x M x N x driver
+  threads on five topologies (n1n1 from its inventory; Intel hybrid, 2-socket
+  Xeon, 16-CCD EPYC, Graviton4 built in =topos.py=): no CPU twice, agent core
+  free, physical cores only, =same_l3= in one group, =cross_l3= readers apart.
+  Plus exact limits (n1n1: 1 -> 7, aeron =same_l3= 1 -> 4).
+- =test_sweep.py= :: existing sweeps expand to the run ids already in
+  =results/=; =all.toml= is exactly the union of the single sweeps; block
+  defaults, duplicates, typos.
+
+Still to come: =plan()= + skip-not-fit, =cpu_topology(root)= on a fake sysfs,
+=smoke-fanout= sweep, =c3ctl check= on results.
+
+* Test suites and sweeps
+** Is there one suite that tests everything and collects the data in one place?
+No. Three separate entry points, each with its own output:
+
+| Command                   | Runs                                        | Output                                  |
+|---------------------------+---------------------------------------------+-----------------------------------------|
+| =just test=               | C++ unit tests via CTest (histogram, ring)  | pass/fail on the terminal               |
+| =just sweep sweeps/X.toml= | one messaging sweep                         | =results/<sweep>/runs.csv=, =hosts/=, runs |
+| =just mem [QUICK=--quick]= | memory hierarchy + shm write benchmarks     | =results/mem/<stamp>/all.csv=           |
+
+The notebook (=just notebook=) shows one sweep at a time (dropdown over folders
+with a =runs.csv=) and reads =results/mem/*/all.csv= separately.
+
+** Is there a sweep that does everything?
+No. Each covers a slice:
+
+| Sweep            | Media                              | Varies                                                      | Runs |
+|------------------+------------------------------------+-------------------------------------------------------------+------|
+| =smoke=          | shm, aeron_ipc, aeron_udp, uws     | nothing: 1x1, 1 s each                                      |    4 |
+| =local-2x2=      | shm, aeron_ipc, aeron_udp (no uws) | M x N to 2x2, 64 B / 4 KiB, rate, placement, block/overwrite |  128 |
+| =uws-2x2=        | uws                                | 2x2, 64 B / 1 KiB, =ws_batch=                               |   64 |
+| =shm-chunking=   | shm, aeron_ipc                     | 1x1 64 B: commit, batch, slot_align                         |   40 |
+| =shm-1k=         | shm, aeron_ipc                     | same knobs at 1 KiB                                         |   28 |
+| =perf-cross-ccd= | shm, aeron_ipc                     | 1x1 under =perf stat= and =perf record=                     |    8 |
+
+** Can one sweep cover all of it?
+How the format expands (=control/c3ctl/sweep.py=): every =[matrix]= list is
+crossed with every other; =[medium.X]= lists are crossed only for runs on X;
+parameters that don't apply to a medium are dropped.
+
+- Option A, one big matrix (works today) :: all media x writers/readers 1,2 x
+  msg_size 64/1024/4096 x rate x placement, plus all shm and uws knobs. ~1,350
+  runs, ~1 h 45 min (at ~4.7 s/run). Mostly meaningless combinations (1 KiB slot
+  alignment with 64 B messages); no perf modes (they would triple it).
+- Option B, several blocks in one file (small code change) :: exactly what
+  the six files cover: ~268 runs, ~25 min, one =runs.csv=. Re-runs skip
+  finished runs (run id = hash of parameters). *Preferred.*
+
+* Fan-out: 1 writer -> 1, 2, 4, 8, 16, 32, 64 readers
+Every worker spins pinned on its own physical core; placement never shares a
+core and never uses SMT siblings (=control/c3ctl/placement.py=). n1n1 has 16
+physical cores; core 15 holds the agent (cpu 31 and its sibling). Left: 8 on
+CCD0, 7 on CCD1.
+
+| Placement  | Medium   | Max readers with 1 writer                      |
+|------------+----------+------------------------------------------------|
+| =same_ccd=  | shm, uws | 7 (writer + readers share CCD0's 8 cores)       |
+| =same_ccd=  | aeron    | 4 (media driver takes 3 more cores)             |
+| =cross_ccd= | all      | 7 (readers on CCD1)                             |
+
+A run that doesn't fit is marked failed before any worker starts; the sweep
+goes on.
+
+Ways to go higher:
+1. Stay within real cores: 1 -> 1, 2, 4, 7. No code change. *Do this first.*
+2. SMT placement: up to ~1 -> 29 (8 and 16 become possible), with sibling
+   interference.
+3. Oversubscription for 32 and 64: unpinned, readers block or yield instead of
+   spin. Measures the scheduler and wake-ups, not cache-line transfer. Aeron with
+   =idle = "noop"= would suffer; uws probably copes best.
+
+* CPU topology
+** Does it work on Intel, which has no CCDs?
+Detection is generic: the inventory reads sysfs (=shared_cpu_list= per cache,
+SMT siblings, NUMA nodes), not vendor names. The placements are not.
+
+| Host type                       | What happens today                                                                 |
+|---------------------------------+------------------------------------------------------------------------------------|
+| Desktop Intel (one shared L3)   | =same_ccd= works; =cross_ccd= fails ("needs two L3 groups"); no far placement exists |
+| Hybrid Intel (12th gen+, P + E) | runs, but readers fill P-cores first then spill to E-cores; curves mix core types  |
+| Dual-socket Xeon                | =cross_ccd= "works" but measures cross-socket UPI, far costlier than cross-CCD     |
+| ARM (Graviton, Ampere)          | usually one L3/SLC group: like desktop Intel                                        |
+
+Core count is the hard limit everywhere: an i9-14900K has 24 physical cores
+(8P + 16E), so 1 -> 16 fits, 32 and 64 do not. 1 -> 64 pinned needs a large
+server.
+
+** n1n1 caches (Ryzen 9 7945HX)
+| Level | Size                         | Shared by                        |
+|-------+------------------------------+----------------------------------|
+| L1d   | 32 KiB per core (512 KiB)    | 1 core (both SMT threads)        |
+| L2    | 1 MiB per core (16 MiB)      | 1 core                           |
+| L3    | *32 MiB per CCD* (64 MiB)    | the 8 cores of one CCD           |
+| DRAM  | -                            | everyone                         |
+
+Two separate L3s; a core cannot read the other CCD's L3 directly.
+
+** Is cross-CCD a measurement of main memory?
+No. It is cache-to-cache transfer between the CCDs over Infinity Fabric.
+When a reader on CCD1 reads a line the writer on CCD0 just wrote:
+1. The reader misses in its L1, L2 and CCD1's L3.
+2. The request crosses Infinity Fabric to the I/O die.
+3. The I/O die's directory knows CCD0 holds the line dirty; the line comes
+   from that core's cache, not DRAM, and is sent to CCD1.
+4. When the writer writes the line again it pulls ownership back the same way.
+
+DRAM is touched only if no cache holds the line. The ring is 4096 x 64 B =
+256 KiB, which fits in L2, so the data almost never reaches DRAM; the =/dev/shm=
+pages live in RAM but the hot lines live in caches.
+
+| Placement   | Path                          | p50 per message (100k msg/s) |
+|-------------+-------------------------------+------------------------------|
+| =same_ccd=  | core -> shared L3 -> core     | ~55-60 ns                    |
+| =cross_ccd= | core -> I/O die -> core       | ~95 ns                       |
+
+This is the cause of shm dropping from 69 M/s to 23 M/s across CCDs
+(=bench-plan.org=, perf-cross-ccd): the reader polls the line being written,
+so it ping-pongs between CCDs ~3 times per message.
+
+On desktop Intel all cores share one L3 on a ring or mesh: no 2x jump, only
+small distance effects. Hybrid E-cores come in clusters of 4 sharing an L2, so
+two E-cores in one cluster can be closer than two P-cores.
+
+** Is Infinity Fabric RAM?
+No. It is the interconnect inside the package: links and switches between dies.
+
+#+begin_example
+ CCD0 (8 cores + 32 MiB L3) --+
+                              +-- I/O die -- memory controllers -- DRAM
+ CCD1 (8 cores + 32 MiB L3) --+     |
+                                    +-- PCIe (GPU, NIC, NVMe)
+#+end_example
+
+Every path off a CCD goes through the I/O die: the other CCD, DRAM, or PCIe.
+That is why a cross-CCD transfer costs about as much as a DRAM access: both
+pay the same fabric hop. Intel's equivalent is the ring or mesh, plus UPI
+between sockets.
+
+** Do Xeon servers have P- and E-cores?
+Not mixed on one chip; mixing is client-only (Core 12th gen+, Core Ultra).
+- Up to 5th gen (Sapphire / Emerald Rapids): all P-cores.
+- Xeon 6 Granite Rapids (6700P / 6900P): all P-cores, up to 128 per socket.
+- Xeon 6 Sierra Forest (6700E / 6900E): all E-cores, up to 288 per socket, no SMT.
+
+Xeon's CCD-like split is Sub-NUMA Clustering (SNC): one socket becomes 2-3
+domains, each with its share of L3 and memory controllers; recent Xeons are also
+built from several compute dies. AMD EPYC has up to 16 CCDs (L3 groups) per
+socket. Hence placements named by what is shared.
+
+* GPU
+** Can the GPU broadcast (and then write to the network)?
+Not for this: PCIe costs too much per message, and the readers are on the CPU.
+n1n1 has an RTX 3090 and the Raphael iGPU.
+
+| Path                                  | Cost per hand-off                       |
+|---------------------------------------+-----------------------------------------|
+| core -> core, same CCD (shm ring)     | ~55-60 ns                               |
+| core -> core, cross CCD               | ~95 ns                                  |
+| CPU -> GPU -> CPU over PCIe           | ~1-2 us minimum: 10-30x slower (expected) |
+
+Fan-out to CPU readers is already cheap: each reader pulls the same line and
+the cache coherence protocol copies it.
+
+A GPU helps with heavy compute per message and batches of thousands per
+transfer. GPU-to-network without the CPU is GPUDirect RDMA: needs a datacenter
+GPU and an RDMA NIC (Mellanox ConnectX); neither GeForce nor the Realtek
+2.5 GbE can. Low-latency shops put FPGAs on the NIC instead (Solarflare/AMD,
+Exablaze).
+
+* AWS
+** Reading an instance name (e.g. =c8i.48xlarge=)
+| Part                     | Meaning                                                                      |
+|--------------------------+------------------------------------------------------------------------------|
+| =c= / =m= / =r= / =x=    | compute (2 GiB/vCPU), general (4), memory (8), extra memory (16+)              |
+| =8=                      | generation                                                                   |
+| =i= / =a= / =g=          | Intel / AMD / Graviton (AWS ARM)                                             |
+| extra letters            | =d= local NVMe, =n= more network, =e= extra memory/storage, =flex= burstable |
+| =large= ... =48xlarge=   | =large= = 2 vCPU, =xlarge= = 4, doubling; =48xlarge= = 192 vCPU              |
+| =.metal=, =.metal-48xl=  | whole physical host, no hypervisor slicing                                   |
+
+** Generation 8 (expected; verify with =aws ec2 describe-instance-types=)
+| Instances           | CPU                                  | vCPU = core? |
+|---------------------+--------------------------------------+--------------|
+| =m8i= =c8i= =r8i=   | Intel Xeon 6 Granite Rapids, P-cores | No: 1 vCPU = 1 hyperthread |
+| =m8a= =c8a= =r8a=   | AMD EPYC 5th gen Turin (Zen 5)       | Yes: SMT off |
+| =m8g= =c8g= =r8g=   | Graviton4 (Neoverse V2)              | Yes: no SMT  |
+
+** Performance of the three for this workload (expected; to be measured)
+| Property                   | Intel =*8i= (Granite Rapids)                  | AMD =*8a= (Turin)                               | Graviton4 =*8g=                      |
+|----------------------------+-----------------------------------------------+-------------------------------------------------+--------------------------------------|
+| Clock (AWS)                | ~3.9 GHz all-core turbo                        | up to ~4.5 GHz                                   | 2.8 GHz                              |
+| Single-thread speed        | high                                          | highest                                         | lowest; good IPC                     |
+| Cores per real worker      | 2 vCPU per physical core                      | 1 vCPU = 1 core                                 | 1 vCPU = 1 core                      |
+| L3 layout                  | large shared L3 per compute die / SNC domain  | 32 MiB per 8-core CCD, many CCDs per socket      | 36 MiB shared over one mesh          |
+| Core-to-core, near         | ~50-80 ns, mesh distance matters              | ~20-40 ns within a CCD: fastest pair             | ~40-80 ns, fairly flat               |
+| Core-to-core, far          | higher across dies / SNC domains; UPI worst   | ~100-150 ns across CCDs (bigger server I/O die)  | cross-socket only on 2-socket sizes  |
+| Memory per socket          | 12 ch DDR5 (MRDIMM possible)                  | 12 ch DDR5                                      | 12 ch DDR5-5600                      |
+| SIMD                       | AVX-512, AMX                                  | AVX-512 (full width on Zen 5)                   | SVE2, 128-bit                        |
+| Price per vCPU             | baseline                                      | a bit above Intel, but each vCPU is a whole core | ~20% below x86                       |
+
+What that predicts for c3:
+- shm ring, small M x N: AMD within one CCD should be the fastest pair on AWS,
+  with the same cross-CCD cliff we see on n1n1, sharper with more CCDs.
+- Large fan-out (1 -> 64): Graviton should give the flattest curve (one
+  uniform mesh, no SMT); AMD will step at every 8 readers (each new CCD).
+- Intel: 2 vCPU per pinned worker, so a 1 -> 64 run needs a =48xlarge=+ even
+  though the vCPU count looks large.
+- Cost per message/s: Graviton likely wins for throughput-bound sweeps; AMD for
+  lowest latency within a CCD.
+
+** Caveats for benchmarking on AWS
+1. Use the largest size or =.metal= for topology work: small sizes are one
+   shared core, with no control over socket, L3 group or die.
+2. Full PMU access (=perf = "counters"= / ="stat"=) is reliable only on =.metal=.
+3. No UDP multicast in a normal VPC (Transit Gateway multicast aside). Aeron
+   fan-out across hosts needs MDC (multi-destination-cast) or one unicast
+   stream per reader. Use a cluster placement group; EFA where available for an
+   OS-bypass, RDMA-like path.
+4. =48xlarge= / =.metal= on-demand cost several dollars per hour: a 25 min sweep
+   is cheap, an idle host is not.
+5. The controller and agent already work across hosts (=[topology.hosts.<name>]=
+   with =addr=); what's missing for portable sweeps is the open work above
+   (generic placements, skip-not-fit).

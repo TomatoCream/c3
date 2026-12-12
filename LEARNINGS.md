@@ -14,6 +14,9 @@
 - `sudo` needs a password: `dmidecode` is unavailable to the agent; `just dimms` saves `hosts/<host>.dmidecode.txt` once.
 - No reserved huge pages (`MAP_HUGETLB` fails); THP is `always`.
 
+- n1n1 placement pool: 16 physical cores, core 15 (cpu 31 + sibling) reserved for the agent -> 8 free on CCD0, 7 on CCD1. Max 1 writer -> 7 readers (aeron same_ccd: 4, driver takes 3). Placement never uses SMT siblings except `smt_sibling`.
+- n1n1 GPUs: RTX 3090 (01:00.0) + Raphael iGPU.
+
 ## Business Context
 - Project goal: memory + M x N messaging benchmarks over swappable media (shm, Aeron IPC, Aeron UDP, later network). Plan: `bench-plan.org`.
 - "File" for a writer's stream means a shm segment in /dev/shm (RAM), never a disk file.
@@ -22,3 +25,5 @@
 ## Codebase Conventions
 - Plans and notes are Org files (`.org`).
 - Workers (hot path) in C++; controller/agent/inventory in Python stdlib only.
+- Controller tests: stdlib `unittest` in `control/tests/`, registered in CTest as `py_control` (so `just test` runs them). Hypothetical-CPU topologies are built in `control/tests/topos.py`; real hosts go in `control/tests/fixtures/<host>.json` (stable.topology from the inventory).
+- Sweep expansion must keep run ids stable: `test_sweep.py` compares `load()` ids to the run folders committed under `results/`. Placement default stays `"same_ccd"` in `DEFAULTS` for that reason.

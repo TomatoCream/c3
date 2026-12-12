@@ -1,11 +1,15 @@
 """Turns a placement name into exact CPUs for writers, readers and driver threads.
 
-Placements (one host):
-  same_ccd     everything on physical cores of the first L3 group (CCD 0)
-  cross_ccd    writers + driver on CCD 0, readers on CCD 1
-  spread       writer i on CCD (i % 2), reader j on CCD ((j + 1) % 2), driver on CCD 0
+Placements (one host), named by what the cores share so they mean the same on
+any CPU (an L3 group is a CCD on AMD, a socket or die on Intel/ARM servers):
+  same_l3      everything on physical cores of the first L3 group
+  cross_l3     writers + driver on L3 group 0, readers on L3 group 1
+  spread       writer i on group (i % 2), reader j on group ((j + 1) % 2), driver on group 0
   smt_sibling  writers on CCD 0; reader j on the SMT sibling of writer (j % M)'s core;
                only valid when N <= M
+
+same_ccd / cross_ccd are the old names for same_l3 / cross_l3; sweep files and
+run ids keep using them.
 
 Only physical cores (first hardware thread of each core) are used, except for
 smt_sibling readers. The agent's CPU and its sibling are never used.
@@ -19,6 +23,9 @@ from typing import Any
 
 class PlacementError(ValueError):
     pass
+
+
+ALIASES = {"same_ccd": "same_l3", "cross_ccd": "cross_l3"}
 
 
 @dataclass
@@ -59,14 +66,15 @@ def place(
 ) -> Placement:
     pool = _Pool(topo, agent_cpu)
     nccd = len(topo["physical_cores_by_l3"])
+    name = ALIASES.get(name, name)
 
-    if name == "same_ccd":
+    if name == "same_l3":
         w = [pool.take(0, f"writer {i}") for i in range(writers)]
         r = [pool.take(0, f"reader {j}") for j in range(readers)]
         d = [pool.take(0, "driver") for _ in range(driver_threads)]
-    elif name == "cross_ccd":
+    elif name == "cross_l3":
         if nccd < 2:
-            raise PlacementError("cross_ccd needs two L3 groups")
+            raise PlacementError("cross_l3 needs two L3 groups; this host has one")
         w = [pool.take(0, f"writer {i}") for i in range(writers)]
         d = [pool.take(0, "driver") for _ in range(driver_threads)]
         r = [pool.take(1, f"reader {j}") for j in range(readers)]

@@ -19,6 +19,16 @@
     [medium.shm]          # extra matrix only for runs on that medium
     policy = ["block", "overwrite"]
 
+Instead of one [matrix], a file may hold several [[block]]s, each with its own
+defaults (over the file's [defaults]), matrix and medium tables; the sweep's
+runs are their union, duplicates dropped (see sweeps/all.toml):
+
+    [[block]]
+    name = "fan-out"      # label only, not a run parameter
+    defaults = { writers = 1 }
+    matrix = { medium = ["shm", "uws"], readers = [1, 2, 4, 7] }
+    medium = { uws = { ws_batch = [1, 64] } }
+
 Each run gets an id "r0007-1a2b3c": a counter plus a hash of its parameters,
 so a re-run of the same sweep can skip runs that already finished.
 """
@@ -158,31 +168,49 @@ def load(path: Path) -> Sweep:
     if not hosts:
         raise ValueError("sweep needs at least one [topology.hosts.<name>]")
 
-    base = {**DEFAULTS, **raw.get("defaults", {})}
-    matrix = {k: _as_list(v) for k, v in raw.get("matrix", {}).items()}
-    if "medium" not in matrix:
-        matrix["medium"] = ["shm"]
-    per_medium = raw.get("medium", {})
-
     runs: list[Run] = []
     seen: set[str] = set()
-    keys = list(matrix)
-    for combo in itertools.product(*(matrix[k] for k in keys)):
-        common = dict(zip(keys, combo))
-        extra = {k: _as_list(v) for k, v in per_medium.get(common["medium"], {}).items()}
-        ekeys = list(extra)
-        for ecombo in itertools.product(*(extra[k] for k in ekeys)):
-            params = {**base, **common, **dict(zip(ekeys, ecombo))}
-            repeats = int(params.pop("repeats", 1))
-            params = _relevant(params)
-            for rep in range(repeats):
-                p = {**params, "repeat": rep}
-                k = json.dumps(p, sort_keys=True)
-                if k in seen:
-                    continue
-                seen.add(k)
-                runs.append(Run(index=len(runs), params=p))
+    for block in _blocks(raw):
+        base = {**DEFAULTS, **raw.get("defaults", {}), **block.get("defaults", {})}
+        matrix = {k: _as_list(v) for k, v in block.get("matrix", {}).items()}
+        if "medium" not in matrix:
+            matrix["medium"] = ["shm"]
+        per_medium = block.get("medium", {})
+        keys = list(matrix)
+        for combo in itertools.product(*(matrix[k] for k in keys)):
+            common = dict(zip(keys, combo))
+            extra = {k: _as_list(v) for k, v in per_medium.get(common["medium"], {}).items()}
+            ekeys = list(extra)
+            for ecombo in itertools.product(*(extra[k] for k in ekeys)):
+                params = {**base, **common, **dict(zip(ekeys, ecombo))}
+                repeats = int(params.pop("repeats", 1))
+                params = _relevant(params)
+                for rep in range(repeats):
+                    p = {**params, "repeat": rep}
+                    k = json.dumps(p, sort_keys=True)
+                    if k in seen:  # also drops runs repeated across blocks
+                        continue
+                    seen.add(k)
+                    runs.append(Run(index=len(runs), params=p))
     return Sweep(name=name, path=path, hosts=hosts, runs=runs, raw=raw)
+
+
+BLOCK_KEYS = {"name", "defaults", "matrix", "medium"}
+
+
+def _blocks(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """A sweep is a list of blocks, each with its own defaults, matrix and
+    per-medium matrix; its runs are the union. A file without [[block]] is one
+    block made of its top-level [matrix] and [medium.*]."""
+    if "block" not in raw:
+        return [{"matrix": raw.get("matrix", {}), "medium": raw.get("medium", {})}]
+    if "matrix" in raw or "medium" in raw:
+        raise ValueError("use either [[block]] or top-level [matrix] / [medium.*], not both")
+    for i, b in enumerate(raw["block"]):
+        unknown = set(b) - BLOCK_KEYS
+        if unknown:
+            raise ValueError(f"block {i}: unknown keys {sorted(unknown)} (allowed: {sorted(BLOCK_KEYS)})")
+    return raw["block"]
 
 
 def subscriptions(params: dict[str, Any]) -> dict[int, list[int]]:

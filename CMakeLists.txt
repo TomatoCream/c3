@@ -89,4 +89,12 @@ add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE c3_common ${AERON_C_LIB})
 add_test(NAME test_core COMMAND test_core)
 
+# Controller (Python, stdlib unittest): placement, sweep expansion
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME py_control
+         COMMAND ${Python3_EXECUTABLE} -m unittest discover -s control/tests -t control/tests
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(py_control PROPERTIES
+         ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/control:${CMAKE_SOURCE_DIR}/control/tests")
+
 install(TARGETS c3_worker c3_membench DESTINATION bin)
