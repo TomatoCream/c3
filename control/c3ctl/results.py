@@ -2,7 +2,8 @@
 sweep-level runs.csv up to date.
 
 results/<sweep>/
-  runs.csv                    one row per run: parameters + headline numbers
+  runs.csv                    one row per run, complete: settings, sizes, totals, headline
+  sweep.log                   one timestamped line per run, also complete (log_line())
   hosts/<host>.json           machine inventory (+ <host>.raw/)
   <run_id>/
     run.json                  spec, placement, hosts, states, headline numbers
@@ -152,33 +153,137 @@ def headline_numbers(
 
 PARAM_ORDER = [
     "medium", "writers", "readers", "subscribe", "msg_size", "rate", "placement",
-    "policy", "commit", "batch", "slot_align", "ring_slots", "ws_batch", "threading", "idle", "term_length", "mtu",
-    "read_mode", "perf", "duration_s", "warmup_s", "repeat",
+    "policy", "commit", "batch", "slot_align", "ring_slots", "ws_batch", "ws_max_backpressure",
+    "threading", "idle", "term_length", "mtu", "socket_buf",
+    "read_mode", "perf", "duration_s", "warmup_s", "interval_ms", "drain_timeout_ms", "repeat",
 ]
+# Worked out from the parameters; see sizes().
+SIZE_COLS = ["header_bytes", "payload_bytes", "slot_bytes", "ring_bytes", "buffer_bytes"]
+TOTAL_COLS = ["measure_s", "tx_msgs", "tx_bytes", "rx_msgs", "rx_bytes"]
+HOST_COLS = ["writer_cpus", "reader_cpus", "driver_cpus", "hosts", "cpu_model", "flags"]
+HEADLINE_ORDER = [
+    "tx_msgs_per_s", "tx_gb_per_s", "rx_msgs_per_s", "rx_gb_per_s", "backpressure", "lost", "corrupt",
+    "lat_count", "lat_mean", "lat_p50", "lat_p90", "lat_p99", "lat_p999", "lat_p9999", "lat_max",
+]
+
+MSG_HEADER_BYTES = 24   # MsgHeader in src/media/message.hpp
+SHM_SLOT_HEADER = 16    # SlotHeader in src/media/shm_ring.hpp
+AERON_TERMS = 3         # an Aeron log buffer holds three terms
+
+
+def sizes(p: dict[str, Any]) -> dict[str, int]:
+    """Bytes per message and per buffer. buffer_bytes is what can be in flight
+    between one writer and its readers: the shm ring, the Aeron log buffer
+    (3 x term_length), or the bytes uws buffers per reader before back-off."""
+    from .sweep import parse_size
+
+    msg = int(p["msg_size"])
+    out = {"header_bytes": MSG_HEADER_BYTES, "payload_bytes": msg - MSG_HEADER_BYTES}
+    m = p["medium"]
+    if m == "shm":
+        align = int(p["slot_align"])
+        slot = (SHM_SLOT_HEADER + msg + align - 1) & ~(align - 1)  # slot_size_for()
+        out["slot_bytes"] = slot
+        out["ring_bytes"] = out["buffer_bytes"] = slot * int(p["ring_slots"])
+    elif m.startswith("aeron"):
+        out["buffer_bytes"] = AERON_TERMS * parse_size(p["term_length"])
+    elif m == "uws":
+        out["buffer_bytes"] = parse_size(p["ws_max_backpressure"])
+    return out
+
+
+def totals(run_dir: Path) -> dict[str, Any]:
+    """Messages and bytes over the measure phase, summed over writers / readers."""
+    wj = run_dir / "workers.json"
+    if not wj.exists():
+        return {}
+    out: dict[str, Any] = {"tx_msgs": 0, "tx_bytes": 0, "rx_msgs": 0, "rx_bytes": 0}
+    for s in json.loads(wj.read_text()):
+        side = "tx" if s["role"] == "writer" else "rx"
+        for st in s.get("streams", []):
+            out[f"{side}_msgs"] += st["msgs"]
+            out[f"{side}_bytes"] += st["bytes"]
+        if s.get("measure_ns"):
+            out["measure_s"] = s["measure_ns"] / 1e9
+    return out
+
+
+def _cpu_models(sweep_dir: Path) -> dict[str, str]:
+    out = {}
+    for f in (sweep_dir / "hosts").glob("*.json"):
+        try:
+            out[f.stem] = json.loads(f.read_text())["stable"]["cpu"]["lscpu"]["Model name"]
+        except (KeyError, ValueError):
+            pass
+    return out
+
+
+def _si(v: float, unit: str) -> str:
+    for div, pre in ((1 << 30, "Gi"), (1 << 20, "Mi"), (1 << 10, "Ki")):
+        if unit == "B" and v >= div and v % (div >> 4) == 0:
+            return f"{v / div:g}{pre}B"
+    return f"{v:g}{unit}"
+
+
+def log_line(rec: dict[str, Any], secs: float) -> str:
+    """One progress line with everything about the run, like a runs.csv row:
+    every setting (defaults filled in), sizes, CPUs, then the results."""
+    from .sweep import resolve
+
+    p = resolve(rec["params"])
+    sz = sizes(p)
+    pl = rec.get("placement") or {}
+    skip = {"medium", "writers", "readers", "msg_size", "repeat"}
+    settings = " ".join(f"{k}={p[k]}" for k in PARAM_ORDER if k in p and k not in skip)
+    size = f"msg={p['msg_size']}B (hdr {sz['header_bytes']} + payload {sz['payload_bytes']})"
+    if "slot_bytes" in sz:
+        size += f" slot={sz['slot_bytes']}B x {p['ring_slots']} = ring {_si(sz['ring_bytes'], 'B')} per writer"
+    elif "buffer_bytes" in sz:
+        size += f" buffer={_si(sz['buffer_bytes'], 'B')} per {'reader' if p['medium'] == 'uws' else 'writer'}"
+    cpus = (f"cpus w={','.join(map(str, pl.get('writers', [])))} r={','.join(map(str, pl.get('readers', [])))}"
+            + (f" drv={','.join(map(str, pl['driver']))}" if pl.get("driver") else ""))
+    out = (f"{rec['run_id']} {rec['status']} {secs:.1f}s | {p['medium']} {p['writers']}x{p['readers']} "
+           f"{size} | {settings} | {cpus}")
+    h = rec.get("headline") or {}
+    if rec["status"] == "ok" and h:
+        out += (f" | tx {h.get('tx_msgs_per_s', 0) / 1e6:.2f} M/s {h.get('tx_gb_per_s', 0):.2f} GB/s"
+                f" rx {h.get('rx_msgs_per_s', 0) / 1e6:.2f} M/s {h.get('rx_gb_per_s', 0):.2f} GB/s"
+                f" lost {int(h.get('lost', 0))} corrupt {int(h.get('corrupt', 0))} backpressure {int(h.get('backpressure', 0))}"
+                f" | lat ns p50 {h.get('lat_p50')} p99 {h.get('lat_p99')} p999 {h.get('lat_p999')} max {h.get('lat_max')}")
+    return out
 
 
 def write_runs_csv(sweep_dir: Path) -> Path:
+    """One row per run, complete on its own: every setting that applies to the
+    run's medium (defaults filled in), message and buffer sizes, totals, CPUs,
+    host and headline numbers. Same columns in every sweep, so the files concat;
+    a setting that does not apply to the medium is left empty."""
+    from .sweep import resolve
+
+    models = _cpu_models(sweep_dir)
     rows = []
     for rj in sorted(sweep_dir.glob("r*/run.json")):
         rec = json.loads(rj.read_text())
-        row = {"run_id": rec["run_id"], "status": rec["status"]}
-        for k, v in rec["params"].items():
+        row: dict[str, Any] = {"run_id": rec["run_id"], "status": rec["status"]}
+        params = resolve(rec["params"])
+        for k, v in params.items():
             row[k] = json.dumps(v) if isinstance(v, (dict, list)) else v
+        row.update(sizes(params))
+        row.update(totals(rj.parent))
         pl = rec.get("placement") or {}
         row["writer_cpus"] = " ".join(map(str, pl.get("writers", [])))
         row["reader_cpus"] = " ".join(map(str, pl.get("readers", [])))
         row["driver_cpus"] = " ".join(map(str, pl.get("driver", [])))
-        row["hosts"] = " ".join(f"{h}:{v}" for h, v in rec.get("host_inventory", {}).items())
+        hosts = rec.get("host_inventory", {})
+        row["hosts"] = " ".join(f"{h}:{v}" for h, v in hosts.items())
+        row["cpu_model"] = "; ".join(models.get(h, "?") for h in hosts)
         row["flags"] = " ".join(rec.get("flags", []))
         row.update(rec.get("headline", {}))
         rows.append(row)
     path = sweep_dir / "runs.csv"
     if not rows:
         return path
-    cols: list[str] = ["run_id", "status"]
-    for k in PARAM_ORDER:
-        if any(k in r for r in rows):
-            cols.append(k)
+    cols = ["run_id", "status", *PARAM_ORDER, *SIZE_COLS, *TOTAL_COLS, *HOST_COLS, *HEADLINE_ORDER]
     for r in rows:
         for k in r:
             if k not in cols:

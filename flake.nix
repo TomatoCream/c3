@@ -46,6 +46,10 @@
           # Use the selected LLVM version's stdenv (explicitly libc++ version)
           stdenv = llvmPkgs.libcxxStdenv;
 
+          # c3ctl: stdlib only, plus rich for the table progress output
+          # (optional: `c3ctl run` falls back to the classic log without it)
+          pythonEnv = pkgs.python3.withPackages (ps: [ ps.rich ]);
+
           # Build-time dependencies
           nativeBuildInputs = with pkgs; [
             cmake
@@ -110,6 +114,7 @@
               valgrind
               just
               aeron-cpp # aeronmd on PATH for the node agent
+              pythonEnv
             ] ++ lib.optional (pkgs.stdenv.hostPlatform.isLinux) mold;
 
             shellHook = ''
@@ -121,6 +126,9 @@
               # libstdc++ wrapper, which mixes headers and fails to link.
               export CC=${llvmPkgs.libcxxClang}/bin/clang
               export CXX=${llvmPkgs.libcxxClang}/bin/clang++
+
+              # Other inputs put a bare python3 (no rich) earlier on PATH
+              export PATH=${pythonEnv}/bin:$PATH
 
               # uWebSockets sources for the "uws" medium (read by CMakeLists.txt)
               export UWS_SRC=${inputs.uwebsockets}

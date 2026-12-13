@@ -398,6 +398,49 @@ batch 64 217 ns, Aeron 375 ns.
 - [ ] =perf c2c= needs =kernel.perf_event_paranoid= <= 0 (Nix config); =stat= and =record= work at 2.
 - [ ] Why the writer tops out at ~68 M/s on the same CCD (profile it).
 
+** TODO Phase 8: Placement that works on any CPU, and fan-out
+Goal: one sweep file runs on any host (n1n1, an Intel laptop, AWS =c8a= / =c8i= / =m8g=)
+and gives the longest curve that host can do. Background, CPU shapes and AWS notes:
+=cpu-topology-notes.org=.
+*** Steps, in order
+1. [X] Controller tests (=control/tests/=, stdlib =unittest=, in =just test=): placement
+   invariants over five topologies; sweep expansion keeps committed run ids.
+2. [X] Sweep files of several =[[block]]=s; =sweeps/all.toml= = the six single sweeps (264 runs).
+   Placements renamed =same_l3= / =cross_l3= (=same_ccd= / =cross_ccd= stay as aliases).
+3. [ ] =plan(sweep, topo)=: decide per run whether it fits before starting it. A run that
+   doesn't fit gets status =skipped: needs N cores, host has M=, not =failed=.
+4. [ ] Fan-out sweep: 1 writer -> =readers = [1, 2, 4, 7, 8, 16, 32, 64]=, all media,
+   =same_l3= and =cross_l3=. On n1n1 step 3 trims it to 1 -> 7.
+5. [ ] =cpu_topology(root)= reads a given sysfs root. The inventory saves all of
+   =/sys/devices/system/{cpu,node}= (n1n1: 5,242 files, 77 KB, 0.06 s; ~20-40 KB as
+   =.tar.xz=) as =hosts/<host>.raw/sysfs.tar.xz= with every sweep. Tests find every such
+   snapshot under =results/= and run the parser (must match that host's recorded
+   topology) and the placement invariants on it: each new host becomes a test case.
+6. [ ] Core types in the inventory (Intel =cpu_core= / =cpu_atom=, ARM =cpu_capacity=);
+   sweep key =cores = "fast" | "slow" | "any"=; placements =same_l2= and =cross_numa=.
+7. [ ] Core-to-core latency matrix in =c3_membench= (one line bounced between every CPU pair).
+8. [ ] =c3ctl check results/<sweep>=: report the claims in =cpu-topology-notes.org=
+   (cross_l3 p50 > 1.3 x same_l3, fan-out steps at each new CCD, ...).
+9. [ ] CPU isolation as a run setting (see below), recorded per run.
+10. [ ] Same sweeps on AWS, largest sizes or =.metal=: needs 3, 5, 6.
+*** Pinning vs isolation
+- Pinning (done): every worker binds itself to one CPU (=pthread_setaffinity_np=,
+  =src/common/affinity.hpp=); the Aeron driver runs under =taskset=; the agent pins to
+  =agent_cpu=. Decides /where/ our threads run.
+- Isolation (not done): keeps everything else off those CPUs: other processes, kernel
+  threads, the timer tick, IRQs. Decides /who else/ runs there. n1n1 has none
+  (=/proc/cmdline= has no =isolcpus= / =nohz_full=); the inventory already records it.
+- Isolation changes noise, mostly the tail (p99.9, max), not how many workers fit.
+- Ways, from lightest: cgroup v2 cpuset partition (=cpuset.cpus.partition = isolated=,
+  no reboot), then =isolcpus= + =nohz_full= + =rcu_nocbs= + =irqaffinity= kernel
+  parameters via =boot.kernelParams= in ~/nix-config (reboot, fixed set).
+- Placement must then pick only from the isolated CPUs: the agent reports its allowed
+  set and =place()= uses it as the pool.
+*** Optional
+- SMT placement (readers on hyperthread siblings): 1 -> 8, 16 on n1n1, with interference.
+- Oversubscription (unpinned, readers block instead of spin): 1 -> 32, 64; measures the
+  scheduler, not cache-line transfer.
+
 * Not implemented yet
 Everything in the phases above that is not marked DONE, collected in one place.
 - Memory (phases 1-2): code is done but the full run (=just mem=) has not been run yet;
@@ -498,6 +541,7 @@ results/    run output (committed)
 - [ ] Second and third hosts for the network phase: which machines, NICs, link speeds? Same switch?
 - [ ] PTP for one-way network latency, or round trip / 2 only?
 - [ ] Commit summary results (=runs.csv=) to git, or keep everything local?
+- [ ] Isolate CPUs for headline runs (cpuset partition or =isolcpus=), or pin only?
 - [X] Memory speed needs root (=dmidecode=) -> =just dimms= saves =hosts/<host>.dmidecode.txt= once; the inventory uses =sudo -n= if allowed, else that file.
 
 * Decision log
@@ -519,3 +563,5 @@ results/    run output (committed)
 | 2026-12-11 | Repo published: github.com/TomatoCream/c3 (public)          | User's request |
 | 2026-12-11 | shm ring gets =commit= (slot / batch), =batch=, =slot_align= knobs | User asked whether the 64 B hand-off can be bigger |
 | 2026-12-11 | New medium =uws=: uWebSockets server + minimal own client   | User's request; uWS has no client |
+| 2026-12-12 | Sweep files may hold several =[[block]]=s; =sweeps/all.toml= runs everything | One command for all sweeps, one =runs.csv= |
+| 2026-12-12 | Placements named by shared cache (=same_l3= / =cross_l3=), old names kept as aliases | Same meaning on AMD, Intel, ARM; run ids unchanged |

@@ -8,6 +8,7 @@
 - nixpkgs builds Aeron's C++ client (`libaeron_client.a`) with libstdc++; this repo uses libc++, so use the C API (`aeron/aeronc.h`, `libaeron.so`).
 - Plain `clang++` in the dev shell is the libstdc++ wrapper; the flake exports `CXX` = libcxxClang's `clang++`. A build dir configured with the wrong compiler fails to link (`std::cout` undefined): `rm -rf build`.
 - The cc-wrapper drops `-march=native` unless `NIX_ENFORCE_NO_NATIVE=0` (set in the dev shell hook).
+- Dev shell python is `pythonEnv` (python3 + rich) in flake.nix, prepended to PATH in shellHook because another input puts a bare python3 earlier on PATH.
 - `nix develop -c` resets `PYTHONPATH`; use `nix develop -c env PYTHONPATH=control python3 -m c3ctl ...` (the justfile does this).
 - The dev shell's `python3` (3.14) has no polars; the user's `python3` / `marimo` (3.13 env) has marimo, polars, plotly, pandas, pyarrow (no altair).
 - `kernel.perf_event_paranoid = 2`: user-space counting of own threads works (cycles, instructions, LLC misses, dTLB misses all open). Change via `boot.kernel.sysctl` in ~/nix-config, not by hand.
@@ -24,6 +25,7 @@
 
 ## Codebase Conventions
 - Plans and notes are Org files (`.org`).
-- Workers (hot path) in C++; controller/agent/inventory in Python stdlib only.
+- Workers (hot path) in C++; controller/agent/inventory in Python stdlib only. One optional exception: `rich` for `c3ctl run` table output (`control/c3ctl/report.py`); without it the run falls back to the classic line. Never make rich a hard import.
+- Terminal progress goes through a `report.Reporter` (classic | rich, `--output` / `C3_OUTPUT`); `sweep.log` always gets the classic `results.log_line`.
 - Controller tests: stdlib `unittest` in `control/tests/`, registered in CTest as `py_control` (so `just test` runs them). Hypothetical-CPU topologies are built in `control/tests/topos.py`; real hosts go in `control/tests/fixtures/<host>.json` (stable.topology from the inventory).
 - Sweep expansion must keep run ids stable: `test_sweep.py` compares `load()` ids to the run folders committed under `results/`. Placement default stays `"same_ccd"` in `DEFAULTS` for that reason.

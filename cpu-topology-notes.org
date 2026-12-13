@@ -8,32 +8,8 @@ and AWS are from memory and marked /expected/: check them on the real host
 (=just inventory=) before relying on them.
 
 * Open work
-** DONE Sweep files made of several blocks (=[[block]]=)
-CLOSED: [2026-12-12] =sweeps/all.toml=: 264 runs (272 minus 8 shared by two files).
-One file = union of blocks, each with its own =[matrix]= and =[medium.*]=.
-=sweeps/all.toml= would then cover the six existing sweeps: ~268 runs, ~25 min,
-one =runs.csv=. ~15 lines in =load()= in =control/c3ctl/sweep.py=; a file
-without blocks counts as one block.
-** TODO Fan-out sweep: 1 writer -> 1, 2, 4, 7 readers
-All four media, =same_ccd= and =cross_ccd= where they fit. ~60 runs, ~5 min.
-** TODO Skip runs that don't fit instead of failing them
-Status =skipped: needs 65 cores, host has 15=. One sweep file then gives the
-longest curve each host can manage (Ryzen, Intel laptop, AWS =48xlarge=).
-** DONE Name placements by what is shared, not by vendor
-CLOSED: [2026-12-12] =same_l3= / =cross_l3= done (old names are aliases); =same_l2=, =cross_numa= still to do.
-=same_l2=, =same_l3=, =cross_l3=, =cross_numa=, =smt_sibling=. Keep
-=same_ccd= / =cross_ccd= as aliases so existing results stay valid.
-** TODO Record core types in the inventory
-Intel hybrid: =/sys/devices/cpu_core/cpus= vs =/sys/devices/cpu_atom/cpus=.
-ARM big.LITTLE: =cpu_capacity=. Add =cores = "fast" | "slow" | "any"=.
-** TODO SMT placement for 1 -> 8, 16 readers
-Readers on SMT siblings and both CCDs: up to ~1 -> 29. Sibling sharing skews
-the numbers; that is itself worth measuring.
-** TODO Core-to-core latency matrix in =c3_membench=
-Bounce one cache line between every CPU pair; the CCD boundary shows as blocks.
-** MAYBE =gpu= medium
-GPU writes into pinned host memory, a CPU reader polls it. Measures the PCIe
-cost directly (expected ~1 us).
+Tracked in =bench-plan.org=, Phase 8 (steps, pinning vs isolation, optional SMT /
+oversubscription). This file keeps the background.
 
 * Tests
 =just test= runs the C++ tests and =control/tests/= (stdlib =unittest=, via CTest
@@ -146,9 +122,12 @@ When a reader on CCD1 reads a line the writer on CCD0 just wrote:
    from that core's cache, not DRAM, and is sent to CCD1.
 4. When the writer writes the line again it pulls ownership back the same way.
 
-DRAM is touched only if no cache holds the line. The ring is 4096 x 64 B =
-256 KiB, which fits in L2, so the data almost never reaches DRAM; the =/dev/shm=
-pages live in RAM but the hot lines live in caches.
+DRAM is touched only if no cache holds the line. With 64 B messages a slot is
+128 B (16 B slot header + 64 B, rounded up to =slot_align= 64), so the ring is
+4096 x 128 B = 512 KiB and fits in L2: the data almost never reaches DRAM; the
+=/dev/shm= pages live in RAM but the hot lines live in caches. With 4 KiB
+messages the ring is 4096 x 4160 B = ~16 MiB: past L2, half an L3.
+(=runs.csv= columns =slot_bytes=, =ring_bytes=.)
 
 | Placement   | Path                          | p50 per message (100k msg/s) |
 |-------------+-------------------------------+------------------------------|

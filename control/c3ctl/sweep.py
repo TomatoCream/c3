@@ -153,6 +153,34 @@ def _relevant(params: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+PORT_KEYS = {"udp_port_base", "ws_port_base", "repeats"}  # repeats: each run has "repeat"
+
+
+def resolve(params: dict[str, Any]) -> dict[str, Any]:
+    """The opposite of _relevant: every setting that applies to the run's medium,
+    with defaults filled in, so a runs.csv row is complete on its own. Ports are
+    left out (they never change a result). batch = 1 when commit = "slot": one
+    message per hand-off."""
+    m = params["medium"]
+    keys = set(DEFAULTS) - PORT_KEYS - SHM_KEYS - AERON_KEYS - UWS_KEYS
+    if m == "shm":
+        keys |= SHM_KEYS
+    if m.startswith("aeron"):
+        keys |= AERON_KEYS - PORT_KEYS
+        if m == "aeron_ipc":
+            keys -= {"mtu", "socket_buf"}
+    if m == "uws":
+        keys |= UWS_KEYS - PORT_KEYS
+    out = {k: DEFAULTS[k] for k in keys if k in DEFAULTS}
+    out.update({k: v for k, v in params.items() if k not in PORT_KEYS})
+    if m == "aeron_ipc":  # in the run id for old runs, but no network on IPC
+        out.pop("mtu", None)
+        out.pop("socket_buf", None)
+    if m == "shm" and out.get("commit") == "slot":
+        out["batch"] = 1
+    return out
+
+
 def load(path: Path) -> Sweep:
     raw = tomllib.loads(path.read_text())
     name = raw.get("name", path.stem)

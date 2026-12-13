@@ -1,7 +1,7 @@
 """c3ctl command line.
 
   python -m c3ctl agent     [--port 7000] [--cpu 31] [--bin-dir build]
-  python -m c3ctl run       SWEEP.toml [--results results] [--force] [--only RUN_ID,...]
+  python -m c3ctl run       SWEEP.toml [--results results] [--force] [--only RUN_ID,...] [--output rich|classic]
   python -m c3ctl inventory [--out results/inventory] [--no-self-test]
   python -m c3ctl mem       [--quick] [--out results/mem]
 """
@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import socket
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 
 from . import inventory
 from .placement import PlacementError, scaling_cpus
+from .report import DEFAULT as DEFAULT_OUTPUT, REPORTERS
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -31,7 +33,7 @@ def cmd_run(a: argparse.Namespace) -> None:
     from .controller import run_sweep
 
     only = set(a.only.split(",")) if a.only else None
-    run_sweep(Path(a.sweep), Path(a.results), Path(a.bin_dir), a.force, not a.no_spawn, only)
+    run_sweep(Path(a.sweep), Path(a.results), Path(a.bin_dir), a.force, not a.no_spawn, only, a.output)
 
 
 def cmd_inventory(a: argparse.Namespace) -> None:
@@ -119,6 +121,8 @@ def main() -> None:
     s.add_argument("--force", action="store_true", help="re-run runs that already finished")
     s.add_argument("--only", help="comma-separated run ids")
     s.add_argument("--no-spawn", action="store_true", help="never start a local agent")
+    s.add_argument("--output", choices=sorted(REPORTERS), default=os.environ.get("C3_OUTPUT", DEFAULT_OUTPUT),
+                   help="progress output: rich table or classic one-line log (default %(default)s; env C3_OUTPUT)")
     s.set_defaults(fn=cmd_run)
 
     s = sub.add_parser("inventory", help="collect this machine's inventory")

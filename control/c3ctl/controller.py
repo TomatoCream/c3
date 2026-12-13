@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import inventory, results
+from . import inventory, report, results
 from .placement import PlacementError, place
 from .proto import AgentError, Conn
 from .sweep import Host, Run, Sweep, parse_size, subscriptions
@@ -22,8 +22,10 @@ LOCAL_ADDRS = {"127.0.0.1", "localhost", "::1"}
 
 
 class Controller:
-    def __init__(self, sweep: Sweep, results_root: Path, bin_dir: Path, force: bool, spawn_local: bool):
+    def __init__(self, sweep: Sweep, results_root: Path, bin_dir: Path, force: bool, spawn_local: bool,
+                 reporter: report.Reporter | None = None):
         self.sweep = sweep
+        self.out = reporter or report.ClassicReporter()
         self.dir = results_root / sweep.name
         self.bin_dir = bin_dir
         self.force = force
@@ -78,18 +80,18 @@ class Controller:
     def collect_inventory(self) -> None:
         hosts_dir = self.dir / "hosts"
         for name, conn in self.conns.items():
-            print(f"[{name}] collecting machine inventory ...", flush=True)
+            self.out.note(f"[{name}] collecting machine inventory ...")
             inv = conn.call("inventory", self_test=True)["inventory"]
             prev = hosts_dir / f"{inv['host']}.json"
             if prev.exists():
                 old = json.loads(prev.read_text())
                 if old.get("hash") != inv["hash"]:
-                    print(f"[{name}] inventory changed since the last sweep ({old.get('hash')} -> {inv['hash']})")
+                    self.out.note(f"[{name}] inventory changed since the last sweep ({old.get('hash')} -> {inv['hash']})")
             inventory.save(inv, hosts_dir)
             self.inv_hash[name] = inv["hash"]
             self.base_state[name] = inv["volatile"]["state"]
             st = inv["volatile"].get("self_test", {})
-            print(f"[{name}] inventory {inv['hash']}  self-test: {st}", flush=True)
+            self.out.note(f"[{name}] inventory {inv['hash']}  self-test: {st}")
 
     def close(self) -> None:
         for name, conn in self.conns.items():
@@ -122,13 +124,12 @@ class Controller:
                     continue
                 t0 = time.monotonic()
                 status = self.run_one(run)
-                head = json.loads((self.dir / run.run_id / "run.json").read_text()).get("headline", {})
-                print(
-                    f"[{run.index + 1}/{total}] {run.run_id} {describe(run.params)} -> {status}"
-                    + (f" | rx {head.get('rx_msgs_per_s', 0) / 1e6:.2f} M/s  p50 {head.get('lat_p50')} ns  p99 {head.get('lat_p99')} ns  lost {int(head.get('lost', 0))}" if status == "ok" else "")
-                    + f"  ({time.monotonic() - t0:.1f}s)",
-                    flush=True,
-                )
+                rec = json.loads((self.dir / run.run_id / "run.json").read_text())
+                secs = time.monotonic() - t0
+                self.out.run(run.index, total, rec, secs)
+                line = f"[{run.index + 1}/{total}] " + results.log_line(rec, secs)
+                with (self.dir / "sweep.log").open("a") as fh:
+                    fh.write(time.strftime("%Y-%m-%dT%H:%M:%S ") + line + "\n")
                 results.write_runs_csv(self.dir)
         finally:
             self.close()
@@ -332,14 +333,15 @@ def describe(p: dict[str, Any]) -> str:
     return f"{p['medium']}{extra} {p['writers']}x{p['readers']} {p['msg_size']}B rate={p['rate']} {p['placement']}"
 
 
-def run_sweep(path: Path, results_root: Path, bin_dir: Path, force: bool, spawn_local: bool, only: set[str] | None) -> Path:
+def run_sweep(path: Path, results_root: Path, bin_dir: Path, force: bool, spawn_local: bool, only: set[str] | None,
+              output: str = report.DEFAULT) -> Path:
     from .sweep import load
 
     sw = load(path)
-    print(f"sweep {sw.name}: {len(sw.runs)} runs on {', '.join(h.name for h in sw.hosts)}", flush=True)
-    ctl = Controller(sw, results_root, bin_dir, force, spawn_local)
+    out = report.make(output)
+    out.start(sw.name, len(sw.runs), [h.name for h in sw.hosts])
+    ctl = Controller(sw, results_root, bin_dir, force, spawn_local, out)
     ctl.dir.mkdir(parents=True, exist_ok=True)
     ctl.run_all(only)
-    out = results.write_runs_csv(ctl.dir)
-    print(f"results: {ctl.dir}  (runs.csv: {out})")
+    out.done(ctl.dir, results.write_runs_csv(ctl.dir))
     return ctl.dir
