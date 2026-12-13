@@ -48,7 +48,10 @@ ALWAYS = {"shm": ("policy",), "aeron_ipc": ("threading",), "aeron_udp": ("thread
 # Own columns, or the same for every run of a sweep: never in "variant".
 NOT_VARIANT = {"medium", "writers", "readers", "msg_size", "rate", "placement", "repeat",
                "duration_s", "warmup_s", "interval_ms", "drain_timeout_ms", "ring_slots",
-               "commit"}  # commit=batch shows as batch=N (batch is 1 with commit=slot)
+               "commit",  # commit=batch shows as batch=N (batch is 1 with commit=slot)
+               "window"}  # shows in the buffer column
+# Set by `window`, so only noise next to it.
+FROM_WINDOW = {"term_length", "socket_buf", "ws_max_backpressure"}
 
 
 SHORT = {"slot_align": "align", "term_length": "term", "ws_max_backpressure": "ws_bp"}
@@ -59,7 +62,7 @@ def variant(p: dict[str, Any]) -> str:
     every other setting that is not at its default."""
     out = [str(p[k]) for k in ALWAYS.get(p["medium"], ()) if k in p]
     for k in results.PARAM_ORDER:
-        if k in p and k not in NOT_VARIANT and k not in ALWAYS.get(p["medium"], ()) and p[k] != DEFAULTS.get(k):
+        if k in p and k not in NOT_VARIANT and not ("window" in p and k in FROM_WINDOW) and k not in ALWAYS.get(p["medium"], ()) and p[k] != DEFAULTS.get(k):
             out.append(f"{SHORT.get(k, k)}={p[k]}")
     return " ".join(out)
 
@@ -103,6 +106,7 @@ def row(index: int, total: int, rec: dict[str, Any], secs: float) -> dict[str, s
         "rate": rate,
         "placement": p["placement"],
         "tx M/s": f"{h['tx_msgs_per_s'] / 1e6:.2f}" if "tx_msgs_per_s" in h else "",
+        "tx GB/s": f"{h['tx_gb_per_s']:.2f}" if "tx_gb_per_s" in h else "",
         "rx M/s": f"{h['rx_msgs_per_s'] / 1e6:.2f}" if "rx_msgs_per_s" in h else "",
         "rx GB/s": f"{h['rx_gb_per_s']:.2f}" if "rx_gb_per_s" in h else "",
         "lost": si(h.get("lost")),
@@ -121,7 +125,7 @@ COLUMNS: list[tuple[str, int, str, int]] = [
     ("#", 7, "right", 0), ("run", 12, "left", 6), ("status", 7, "left", 0), ("secs", 4, "right", 2),
     ("medium", 9, "left", 0), ("variant", 24, "left", 0), ("WxR", 3, "left", 0), ("msg", 6, "right", 0),
     ("buffer", 7, "right", 5), ("rate", 4, "right", 0), ("placement", 9, "left", 0),
-    ("tx M/s", 6, "right", 7), ("rx M/s", 6, "right", 0), ("rx GB/s", 7, "right", 4),
+    ("tx M/s", 6, "right", 7), ("tx GB/s", 7, "right", 4), ("rx M/s", 6, "right", 0), ("rx GB/s", 7, "right", 4),
     ("lost", 6, "right", 0), ("bp", 6, "right", 3),
     ("p50", 6, "right", 0), ("p99", 6, "right", 0), ("p999", 6, "right", 8), ("max", 6, "right", 1),
 ]

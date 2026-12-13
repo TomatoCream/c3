@@ -33,7 +33,7 @@ class Sizes(unittest.TestCase):
         self.assertEqual(sizes(p)["ring_bytes"], 4160 * 4096)  # ~16 MiB: past L2, half an L3
 
     def test_aeron_and_uws(self) -> None:
-        self.assertEqual(sizes(resolve({"medium": "aeron_ipc", "msg_size": 64}))["buffer_bytes"], 3 * (16 << 20))
+        self.assertEqual(sizes(resolve({"medium": "aeron_ipc", "msg_size": 64}))["buffer_bytes"], 8 << 20)
         self.assertEqual(sizes(resolve({"medium": "uws", "msg_size": 64}))["buffer_bytes"], 4 << 20)
 
 

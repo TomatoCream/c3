@@ -298,6 +298,14 @@ def aeron_env(p: dict[str, Any], aeron_dir: str, cpus: list[int]) -> dict[str, s
         "AERON_SOCKET_SO_RCVBUF": str(sockbuf),
         "AERON_SOCKET_SO_SNDBUF": str(sockbuf),
     }
+    if "window" in p:  # else Aeron's own default: half a term
+        window = str(parse_size(p["window"]))
+        env |= {
+            "AERON_IPC_PUBLICATION_TERM_WINDOW_LENGTH": window,
+            "AERON_PUBLICATION_TERM_WINDOW_LENGTH": window,
+        }
+        if p["medium"] == "aeron_udp":  # the driver rejects it above SO_RCVBUF, even on IPC
+            env["AERON_RCV_INITIAL_WINDOW_LENGTH"] = window
     idle = p["idle"]
     if p["threading"] == "dedicated":
         env |= {

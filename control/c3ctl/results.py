@@ -153,7 +153,7 @@ def headline_numbers(
 
 PARAM_ORDER = [
     "medium", "writers", "readers", "subscribe", "msg_size", "rate", "placement",
-    "policy", "commit", "batch", "slot_align", "ring_slots", "ws_batch", "ws_max_backpressure",
+    "policy", "commit", "batch", "slot_align", "window", "ring_slots", "ws_batch", "ws_max_backpressure",
     "threading", "idle", "term_length", "mtu", "socket_buf",
     "read_mode", "perf", "duration_s", "warmup_s", "interval_ms", "drain_timeout_ms", "repeat",
 ]
@@ -168,13 +168,12 @@ HEADLINE_ORDER = [
 
 MSG_HEADER_BYTES = 24   # MsgHeader in src/media/message.hpp
 SHM_SLOT_HEADER = 16    # SlotHeader in src/media/shm_ring.hpp
-AERON_TERMS = 3         # an Aeron log buffer holds three terms
 
 
 def sizes(p: dict[str, Any]) -> dict[str, int]:
     """Bytes per message and per buffer. buffer_bytes is what can be in flight
-    between one writer and its readers: the shm ring, the Aeron log buffer
-    (3 x term_length), or the bytes uws buffers per reader before back-off."""
+    between one writer and its readers: the shm ring, the Aeron publication
+    window (`window`, else half a term; the log buffer itself is 3 terms), or the bytes uws buffers per reader before back-off."""
     from .sweep import parse_size
 
     msg = int(p["msg_size"])
@@ -186,7 +185,7 @@ def sizes(p: dict[str, Any]) -> dict[str, int]:
         out["slot_bytes"] = slot
         out["ring_bytes"] = out["buffer_bytes"] = slot * int(p["ring_slots"])
     elif m.startswith("aeron"):
-        out["buffer_bytes"] = AERON_TERMS * parse_size(p["term_length"])
+        out["buffer_bytes"] = parse_size(p["window"]) if "window" in p else parse_size(p["term_length"]) // 2
     elif m == "uws":
         out["buffer_bytes"] = parse_size(p["ws_max_backpressure"])
     return out

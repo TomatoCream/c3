@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +91,32 @@ def parse_size(v: Any) -> int:
     if s and s[-1] in mult:
         return int(float(s[:-1]) * mult[s[-1]])
     return int(s)
+
+
+def apply_window(params: dict[str, Any]) -> dict[str, Any]:
+    """`window` = bytes one writer may have in flight, the same on every medium.
+    It sets each medium's own knob:
+      shm    ring_slots: the power of two whose ring is nearest to `window`
+      aeron  the publication (and UDP receiver) window, see aeron_env();
+             term_length is made at least twice that, socket_buf at least that
+      uws    ws_max_backpressure (kernel socket buffers come on top)
+    Runs without `window` are left alone, so their ids do not change."""
+    if "window" not in params:
+        return params
+    window = parse_size(params["window"])
+    out = dict(params)
+    m = out["medium"]
+    if m == "shm":
+        align = int(out.get("slot_align", 64))
+        slot = (16 + int(out["msg_size"]) + align - 1) & ~(align - 1)  # slot_size_for()
+        out["ring_slots"] = 1 << max(1, round(math.log2(window / slot)))
+    elif m.startswith("aeron"):
+        out["term_length"] = max(64 << 10, 1 << (2 * window - 1).bit_length())
+        if m == "aeron_udp":
+            out["socket_buf"] = max(window, parse_size(out["socket_buf"]))
+    elif m == "uws":
+        out["ws_max_backpressure"] = window
+    return out
 
 
 @dataclass
@@ -212,7 +239,7 @@ def load(path: Path) -> Sweep:
             for ecombo in itertools.product(*(extra[k] for k in ekeys)):
                 params = {**base, **common, **dict(zip(ekeys, ecombo))}
                 repeats = int(params.pop("repeats", 1))
-                params = _relevant(params)
+                params = apply_window(_relevant(params))
                 for rep in range(repeats):
                     p = {**params, "repeat": rep}
                     k = json.dumps(p, sort_keys=True)

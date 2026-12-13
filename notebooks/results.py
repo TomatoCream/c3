@@ -45,6 +45,9 @@ def _(ROOT, mo, pl, sweep_pick):
         _parts.append(pl.when(pl.col("batch").is_not_null()).then(pl.lit("batch") + pl.col("batch").cast(pl.Utf8)).otherwise(pl.lit("")))
     if "slot_align" in runs.columns:
         _parts.append(pl.when(pl.col("slot_align").is_not_null()).then(pl.lit("align") + pl.col("slot_align").cast(pl.Utf8)).otherwise(pl.lit("")))
+    for _col, _prefix in (("ws_batch", "wsbatch"), ("window", "window=")):
+        if _col in runs.columns:
+            _parts.append(pl.when(pl.col(_col).is_not_null()).then(pl.lit(_prefix) + pl.col(_col).cast(pl.Utf8)).otherwise(pl.lit("")))
     runs = runs.with_columns(
         pl.concat_str(_parts, separator=" ").str.replace_all(r"\s+", " ").str.strip_chars().alias("variant"),
         (pl.col("writers").cast(pl.Utf8) + "x" + pl.col("readers").cast(pl.Utf8)).alias("MxN"),
@@ -163,9 +166,12 @@ def _(SWEEP, mo, pl, run_pick):
         ],
         how="diagonal_relaxed",
     ).with_columns(
+        # empty in a run with perf off (or on writers), which would load as text
+        pl.col("cycles", "instructions", "llc_miss", "lat_p50", "lat_p99", "lat_max").cast(pl.Float64, strict=False),
         (pl.col("t_ns") / 1e9).alias("t_s"),
         (pl.col("run") + " " + pl.col("role") + pl.col("id").cast(pl.Utf8) + " s" + pl.col("stream").cast(pl.Utf8)).alias("series"),
         (pl.col("msgs") * 10).alias("msgs_per_s"),  # 100 ms intervals
+        (pl.col("bytes") * 10 / 1e9).alias("gb_per_s"),
     )
     return (ts,)
 
@@ -178,9 +184,11 @@ def _(mo, pl, px, ts):
                   title="Reader latency per 100 ms (p50 / p99 / max)", template="plotly_dark", height=380)
     _f2 = px.line(ts, x="t_s", y="msgs_per_s", color="series", title="Messages per second",
                   template="plotly_dark", height=320)
+    _f4 = px.line(ts, x="t_s", y="gb_per_s", color="series", title="GB per second",
+                  template="plotly_dark", height=320)
     _f3 = px.line(ts.filter(pl.col("backpressure") > 0), x="t_s", y="backpressure", color="series",
                   title="Writer back pressure (failed publish attempts / interval)", template="plotly_dark", height=280)
-    mo.vstack([mo.ui.plotly(_f1), mo.ui.plotly(_f2), mo.ui.plotly(_f3)])
+    mo.vstack([mo.ui.plotly(_f1), mo.ui.plotly(_f2), mo.ui.plotly(_f4), mo.ui.plotly(_f3)])
     return
 
 
@@ -218,6 +226,67 @@ def _(SWEEP, go, mo, pl, run_pick):
         yaxis=dict(tickvals=[2, 10, 100, 1000, 10000, 100000], ticktext=["50%", "90%", "99%", "99.9%", "99.99%", "99.999%"]),
     )
     mo.ui.plotly(_fig)
+    return
+
+
+@app.cell
+def _(mo, runs):
+    _media = sorted(set(runs["medium"].to_list()))
+    _rates = sorted(set(runs["rate"].cast(str).to_list()))
+    grid_medium = mo.ui.multiselect(_media, value=_media, label="Medium")
+    grid_rate = mo.ui.dropdown(_rates, value=_rates[-1], label="Rate")
+    grid_metric = mo.ui.dropdown(
+        {"GB/s": "gb_per_s", "M msgs/s": "m_msgs_per_s", "p50 ns (readers)": "lat_p50",
+         "p99 ns (readers)": "lat_p99", "max ns (readers)": "lat_max", "back pressure": "backpressure",
+         "lost": "lost"},
+        value="GB/s", label="Metric",
+    )
+    mo.vstack([
+        mo.md("## Every run over time\nOne small chart per run, one line per worker and stream."),
+        mo.hstack([grid_medium, grid_rate, grid_metric], justify="start"),
+    ])
+    return grid_medium, grid_metric, grid_rate
+
+
+@app.cell
+def _(grid_medium, grid_rate, mo, pl, runs):
+    grid_runs = runs.filter(
+        pl.col("medium").is_in(grid_medium.value) & (pl.col("rate").cast(pl.Utf8) == grid_rate.value)
+    )
+    GRID_PAGE = 24
+    _pages = max(1, -(-grid_runs.height // GRID_PAGE))
+    grid_page = mo.ui.number(start=1, stop=_pages, value=1, label=f"Page (of {_pages}, {grid_runs.height} runs)")
+    grid_page
+    return GRID_PAGE, grid_page, grid_runs
+
+
+@app.cell
+def _(GRID_PAGE, SWEEP, grid_metric, grid_page, grid_runs, mo, pl, px):
+    _start = (int(grid_page.value) - 1) * GRID_PAGE
+    _frames = []
+    for _r in grid_runs.slice(_start, GRID_PAGE).iter_rows(named=True):
+        _file = SWEEP / _r["run_id"] / "timeseries.csv"
+        if not _file.exists():
+            continue
+        _title = f"{_r['run_id'][:5]} {_r['variant']}<br>{_r['msg_size']}B {_r['placement']}"
+        _frames.append(pl.read_csv(_file, infer_schema_length=10000).with_columns(pl.lit(_title).alias("title")))
+    mo.stop(not _frames, mo.md("_No runs for this choice._"))
+    _t = pl.concat(_frames, how="diagonal_relaxed").with_columns(
+        pl.col("lat_p50", "lat_p99", "lat_max").cast(pl.Float64, strict=False),
+        (pl.col("t_ns") / 1e9).alias("t_s"),
+        (pl.col("role") + pl.col("id").cast(pl.Utf8) + " s" + pl.col("stream").cast(pl.Utf8)).alias("worker"),
+        (pl.col("msgs") * 10 / 1e6).alias("m_msgs_per_s"),  # 100 ms intervals
+        (pl.col("bytes") * 10 / 1e9).alias("gb_per_s"),
+    ).filter(pl.col("phase") != "drain")
+    _metric = grid_metric.value
+    if _metric.startswith("lat_"):
+        _t = _t.filter(pl.col("role") == "reader")
+    _rows = -(-len(_frames) // 4)
+    _f = px.line(_t, x="t_s", y=_metric, color="worker", facet_col="title", facet_col_wrap=4,
+                 facet_row_spacing=min(0.08, 0.5 / _rows), log_y=_metric.startswith("lat_"),
+                 template="plotly_white", height=240 * _rows + 80)
+    _f.for_each_annotation(lambda a: a.update(text=a.text.removeprefix("title=")))
+    mo.ui.plotly(_f)
     return
 
 

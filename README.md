@@ -8,6 +8,7 @@ just test                        # unit tests: histogram, shm ring, placement, s
 just sweep sweeps/smoke.toml     # 1x1 on every medium, ~10 s
 just sweep sweeps/local-2x2.toml # up to 2x2, ~10 min
 just sweep sweeps/all.toml       # every sweep above as one: 264 runs, ~25 min
+just sweep sweeps/fair.toml      # same bytes in flight on every medium: 264 runs, ~25 min
 just mem QUICK=--quick           # memory hierarchy + shm write methods
 just notebook                    # marimo: plots of everything in results/
 just dimms                       # once per host, needs sudo: DIMM speeds for the inventory

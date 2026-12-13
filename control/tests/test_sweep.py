@@ -9,7 +9,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from c3ctl.sweep import load
+from c3ctl.results import sizes
+from c3ctl.sweep import load, resolve
 
 REPO = Path(__file__).resolve().parents[2]
 SWEEPS = REPO / "sweeps"
@@ -76,6 +77,24 @@ class Relevance(unittest.TestCase):
             if p["medium"] == "shm" and p.get("commit", "slot") == "slot":
                 self.assertNotIn("batch", p)
         self.assertEqual(len(s.runs), 2 + 1 + 2)
+
+
+class Window(unittest.TestCase):
+    def test_window_sizes_every_medium_alike(self) -> None:
+        s = load_text("""
+            [matrix]
+            medium = ["shm", "aeron_ipc", "aeron_udp", "uws"]
+            window = ["8m"]
+            msg_size = [64, 4096]
+        """)
+        got = {(r.params["medium"], r.params["msg_size"]): r.params for r in s.runs}
+        self.assertEqual(got["shm", 64]["ring_slots"], 65536)   # x 128 B = 8 MiB
+        self.assertEqual(got["shm", 4096]["ring_slots"], 2048)  # x 4160 B = 8.1 MiB
+        self.assertEqual(got["aeron_ipc", 64]["term_length"], 16 << 20)
+        self.assertEqual(got["aeron_udp", 64]["socket_buf"], 8 << 20)
+        self.assertEqual(got["uws", 64]["ws_max_backpressure"], 8 << 20)
+        self.assertEqual({sizes(resolve(p))["buffer_bytes"] for k, p in got.items() if k[0] != "shm"},
+                         {8 << 20})
 
 
 class Blocks(unittest.TestCase):

@@ -13,8 +13,11 @@
 - The dev shell's `python3` (3.14) has no polars; the user's `python3` / `marimo` (3.13 env) has marimo, polars, plotly, pandas, pyarrow (no altair).
 - `kernel.perf_event_paranoid = 2`: user-space counting of own threads works (cycles, instructions, LLC misses, dTLB misses all open). Change via `boot.kernel.sysctl` in ~/nix-config, not by hand.
 - `sudo` needs a password: `dmidecode` is unavailable to the agent; `just dimms` saves `hosts/<host>.dmidecode.txt` once.
-- No reserved huge pages (`MAP_HUGETLB` fails); THP is `always`.
+- Huge pages (since 2026-12-13, `~/nix-config/machines/n1n1/hugepages.nix`): 520 x 2 MiB via sysctl, 1 x 1 GiB via kernel param (needs reboot); writable hugetlbfs at `/mnt/hugepages-2M`, `/mnt/hugepages-1G`. THP is `always`; `/dev/shm` is `huge=advise`.
 
+- Compare media with `window` (bytes in flight per writer; `sweeps/fair.toml`), not with each medium's default buffer: shm ring is 512 KiB..16 MiB by msg size, Aeron's default window is half a term (8 MiB at 16m).
+- aeronmd rejects `AERON_RCV_INITIAL_WINDOW_LENGTH` above SO_RCVBUF even for IPC-only runs. uws (ws_batch 1, ~0.33 M msg/s) never fills its window.
+- perf counters at a paced rate mostly measure the busy-wait; read them from `rate = "max"` runs.
 - n1n1 placement pool: 16 physical cores, core 15 (cpu 31 + sibling) reserved for the agent -> 8 free on CCD0, 7 on CCD1. Max 1 writer -> 7 readers (aeron same_ccd: 4, driver takes 3). Placement never uses SMT siblings except `smt_sibling`.
 - n1n1 GPUs: RTX 3090 (01:00.0) + Raphael iGPU.
 
