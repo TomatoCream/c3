@@ -1,0 +1,392 @@
+#+title: hostinv — machine inventory for benchmarks (spec for an implementing LLM)
+#+startup: content
+
+This file is the whole spec. It is enough to build =hostinv= in a brand-new repository.
+It assumes nothing else: no other repo, no other spec, no particular machine.
+
+* Motive
+- A benchmark number means nothing without the machine and settings that produced it.
+  - The same code moves by 2x with the governor, boost, THP, huge pages, SMT, mitigations, or AC vs battery.
+  - People forget what was set when they ran it; a month later nobody can say why two runs differ.
+- =hostinv= answers three questions, automatically, every time:
+  1. *What is this machine?* Hardware, firmware, OS, software, settings: recorded once per testsuite.
+  2. *Did anything change while the benchmark ran?* A small snapshot is taken with every run and compared to the start.
+  3. *Are these two results comparable?* A diff of two inventories, grouped by how much each difference matters.
+- It also warns *before* running when a setting is known to spoil results (checks).
+- It is a library first, CLI second:
+  - benchmarks import it, call =collect()= / =snapshot()= / =diff()=, and store the output next to their results;
+  - the CLI is for humans: look at a machine, compare two files, check readiness.
+
+* Scope
+- Linux only (sysfs, procfs). x86-64 first; nothing may crash on ARM: missing files give =unavailable=.
+- Runs as a normal user. Root-only facts are read through:
+  - =sudo -n= (never prompts; fails quickly when no NOPASSWD rule);
+  - or a file the user saved once with root (see DIMMs).
+- Never changes system settings. It reports; the user (or their config management) fixes.
+- Never fails because of the machine: a missing tool, file, or permission is a recorded fact, not an error.
+- Fast: a full =collect()= without self-test in under 3 s; =snapshot()= under 50 ms.
+
+* Toolchain
+- Python 3.12+; packages: =typer=, =rich=, =pydantic= (v2), =pyyaml= (config only), =pytest=.
+- Optional native probe (self-test): one C file, built with =cc -O2=; no other dependency.
+  - The Python package works without it: self-test is then ={"unavailable": "probe not built"}=.
+- Packaging: =pyproject.toml= (hatchling or uv); console script =hostinv=.
+- Nix flake preferred when the host is NixOS: dev shell with python, =ethtool=, =pciutils=, =iproute2=, =util-linux= (lscpu), =dmidecode=, =perf=.
+- =justfile=: =test=, =lint= (ruff), =fmt=, =probe= (build the C probe), =collect=, =dimms=.
+
+* Repository layout
+#+begin_example
+hostinv/
+  __init__.py        collect, snapshot, diff, check, save, load: the public API
+  model.py           pydantic models: Inventory, Section, Fact, Unavailable, Snapshot, DiffEntry, Check
+  sources.py         FS: every read goes through it (root path, read, glob, run); fakeable in tests
+  collectors/
+    identity.py  os.py  cpu.py  topology.py  caches.py  frequency.py  power.py
+    memory.py  dimms.py  kernel.py  security.py  network.py  time.py  software.py  selftest.py
+  snapshot.py        per-run state + drift compare
+  diff.py            inventory diff with severity
+  checks.py          readiness checks (warnings)
+  redact.py          privacy rules
+  cli.py             typer + rich
+probe/hostinv-probe.c
+tests/
+  fixtures/<name>/sys/...  /proc/...   captured trees from real machines (redacted)
+  test_*.py
+#+end_example
+
+* Design rules
+- *All reads go through one =Sources= object* with a configurable root (default =/=).
+  - =read(path) -> str | None=, =glob(pattern)=, =run(argv, timeout) -> (stdout | None, reason)=, =which(name)=.
+  - Tests point the root at a fixture tree and stub =run=; no test touches the real machine.
+- *Every fact is one of*: a value, or ={"unavailable": "<reason>"}=.
+  - =None= is not allowed in output: it hides why. Reasons are short and actionable
+    (="dmidecode needs root; run `hostinv dimms` once"=).
+- *Each collector* is a function =collect(src) -> dict= plus metadata:
+  - =section= name; =category= (see Hash groups); =volatile_keys= (excluded from hashing).
+  - One collector failing (exception) records ={"unavailable": "collector error: <type>: <msg>"}= for its section and logs the traceback; the rest still run.
+- *Parse, and keep the raw*: every command's stdout is also saved verbatim (after redaction) under =raw/=.
+- *Values keep their units in the key*: =size_bytes=, =max_khz=, =speed_mbps=; numbers as numbers, not strings.
+- *Schema version* =schema: 1= at the top; bump on any breaking change; =load()= upgrades old files or refuses clearly.
+- *Extensible*: consumers register extra collectors (e.g. their own binary's build info, a middleware version):
+  - =hostinv.register(section, fn, category="software")=.
+
+* Output
+** Files (=save(inv, dir)=)
+#+begin_example
+<dir>/<host>.json          parsed inventory (everything below except raw)
+<dir>/<host>.raw/          one file per command / big file: lscpu.json, ethtool-k_eth0.txt, dmidecode-memory.txt ...
+<dir>/<host>.sysfs.tar.xz  optional: /sys/devices/system/{cpu,node} as found (for later questions nobody asked yet)
+#+end_example
+- JSON: 2-space indent, sorted keys, Unix newlines: so it diffs well in git.
+- Size budget: JSON < 200 KiB; raw < 2 MiB; sysfs tarball < 1 MiB (skip files > 64 KiB, skip =*/cpufreq/stats/*=).
+
+** Top level
+#+begin_src json
+{
+  "schema": 1,
+  "host": "n1",
+  "collected_at": "2026-12-13T10:00:00Z",
+  "hostinv_version": "0.1.0",
+  "hashes": {"hardware": "…16 hex", "platform": "…", "software": "…", "settings": "…", "all": "…"},
+  "sections": { "identity": {…}, "cpu": {…}, "...": {…} },
+  "state": { …snapshot at collection time… },
+  "self_test": { "tsc_hz": …, "read_bw_gbps": …, "dram_latency_ns": … },
+  "checks": [ {"id": "governor-not-performance", "level": "warn", "message": "…", "fix": "…"} ]
+}
+#+end_src
+
+** Hash groups
+- One hash per category; =all= = hash of the four. sha256 of canonical JSON (sorted keys, no whitespace), first 16 hex.
+- Categories:
+  | Category   | Changes when                        | Sections                                                                  |
+  |------------+-------------------------------------+---------------------------------------------------------------------------|
+  | =hardware= | you swap a part                     | identity (minus BIOS), cpu model/flags, topology, caches, DIMMs, NIC model/PCIe |
+  | =platform= | firmware / OS / kernel update       | BIOS, microcode, kernel version + config, OS release, glibc, mitigations |
+  | =software= | you rebuild or update tools         | registered consumer builds (git commit, compiler, flags), tool versions  |
+  | =settings= | someone tunes the machine           | governor, boost, EPP, SMT, THP, huge pages, sysctls, isolcpus, power profile, NIC rings/coalesce/offloads, IRQ affinity |
+- Why split: with one hash, every git commit changed the "machine" hash, so the warning fired always and meant nothing.
+- Never hashed (volatile): addresses, link state, temperatures, current frequency, load, uptime, chrony offset, self-test numbers, =collected_at=.
+
+* Collectors: what to read
+- Paths are relative to the =Sources= root. "cmd" means =src.run=; its stdout also goes to =raw/=.
+
+** identity (hardware; BIOS fields → platform)
+- =/sys/class/dmi/id/{sys_vendor,product_name,product_version,board_vendor,board_name,bios_vendor,bios_version,bios_date,chassis_type}=.
+- Not =product_serial= / =board_serial= / =product_uuid=: root-only and private.
+- Virtualisation: cmd =systemd-detect-virt= (="none"= on bare metal); else =hypervisor= flag in cpuinfo.
+- Hostname: =socket.gethostname()=.
+
+** os (platform)
+- =/etc/os-release= parsed to =ID=, =VERSION_ID=, =PRETTY_NAME=.
+- Kernel: =uname -r=, =uname -v= (build string), =/proc/cmdline= (full, plus parsed key=value list).
+- Kernel config: =/proc/config.gz= or =/boot/config-$(uname -r)=; keep only:
+  =CONFIG_HZ=, =CONFIG_PREEMPT*=, =CONFIG_NO_HZ*=, =CONFIG_TRANSPARENT_HUGEPAGE*=, =CONFIG_HUGETLBFS=, =CONFIG_SCHED_*=, =CONFIG_X86_AMD_PSTATE=.
+- NixOS (when =/run/current-system= exists): store path of the current system, =nixos-version=.
+- glibc: =os.confstr("CS_GNU_LIBC_VERSION")=; tunables: cmd =ld.so --list-tunables= (path from =ldd= / =/lib64/ld-linux-x86-64.so.2=), env =GLIBC_TUNABLES=.
+- Uptime (volatile).
+
+** cpu (hardware; microcode → platform)
+- cmd =lscpu -J=: keep all fields except ones that move (=CPU(s) scaling MHz=, =CPU MHz=).
+- =/proc/cpuinfo= first block: =model name=, =family=, =model=, =stepping=, =microcode=, =flags= (as a sorted list).
+- Derived booleans (easy to filter on): =avx2=, =avx512f=, =erms=, =fsrm=, =constant_tsc=, =nonstop_tsc=, =invariant_tsc= (= both), =rdtscp=, =hypervisor=.
+- =/sys/devices/system/cpu/{online,offline,possible,present}=.
+
+** topology (hardware; SMT on/off → settings)
+- Per online CPU from =/sys/devices/system/cpu/cpuN/=:
+  - =topology/{core_id,physical_package_id,die_id,cluster_id,thread_siblings_list,core_cpus_list}=;
+  - L3 sharing: =cache/index*/{level,shared_cpu_list}= where level = 3.
+- Output:
+  #+begin_src json
+  {"cpus": [0,1,…], "packages": {"0": [..]}, "l3_groups": [[0..7,16..23],[8..15,24..31]],
+   "smt_siblings": {"0": [0,16]}, "physical_cores_by_l3": [[0..7],[8..15]],
+   "numa_nodes": {"node0": [..]}, "smt_control": "on"}
+  #+end_src
+- =physical_cores_by_l3= = first hardware thread of each core, per L3 group: the list consumers pick CPUs from.
+- =smt_control= from =/sys/devices/system/cpu/smt/control=.
+- Expose =topology()= as its own cheap API call (consumers need it at start-up for placement); cache it per process.
+
+** caches (hardware)
+- =/sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets}=.
+- =size= parsed to bytes. Shared lists already in topology: don't repeat them here.
+- Note when CPUs differ (hybrid cores, asymmetric L3): compare cpu0 with the first CPU of every other L3 group; if any differ, store per group.
+
+** frequency (settings; limits → hardware)
+- =/sys/devices/system/cpu/cpufreq/policy*/=: =scaling_driver=, =scaling_governor=, =energy_performance_preference=, =scaling_min_freq=, =scaling_max_freq=, =cpuinfo_min_freq=, =cpuinfo_max_freq=, =base_frequency= or =amd_pstate_nominal_freq=, =amd_pstate_highest_perf=, =amd_pstate_prefcore_ranking=.
+  - Store one value when all policies agree; else per policy (mixed governors are a check).
+- Boost, normalised to =boost: true/false=:
+  - =/sys/devices/system/cpu/cpufreq/boost= (1 = on);
+  - =/sys/devices/system/cpu/intel_pstate/no_turbo= (*inverted*: 1 = boost off);
+  - per policy =cpufreq/policy*/boost= on newer kernels.
+- =/sys/devices/system/cpu/amd_pstate/{status,prefcore}=, =/sys/devices/system/cpu/intel_pstate/status=.
+- cpuidle: =/sys/devices/system/cpu/cpuidle/{current_driver,current_governor}=; state names + =disable= flags of cpu0 (=cpuidle/state*/{name,disable,latency}=).
+
+** power (settings) — matters most on laptops
+- AC vs battery: =/sys/class/power_supply/*/{type,online,status}=:
+  - =on_ac= = any =Mains= supply with =online= = 1; =unavailable= when no Mains supply exists (desktop: fine).
+  - Ignore =scope= = =Device= supplies (mice, keyboards).
+- Platform profile: =/sys/firmware/acpi/platform_profile= (+ =platform_profile_choices=).
+- power-profiles-daemon: cmd =powerprofilesctl get=; tuned: cmd =tuned-adm active=: both optional.
+- These go in =settings= and also in =snapshot()=: unplugging the charger mid-testsuite must be caught.
+
+** memory (hardware + settings)
+- =/proc/meminfo=: =MemTotal=, =SwapTotal=, =Hugepagesize= (in bytes).
+- Huge pages, *every size*: =/sys/kernel/mm/hugepages/hugepages-*kB/{nr_hugepages,free_hugepages,resv_hugepages,surplus_hugepages}=;
+  per NUMA node from =/sys/devices/system/node/node*/hugepages/=.
+  - =nr_hugepages= → settings; =free= / =resv= → volatile.
+- THP: =/sys/kernel/mm/transparent_hugepage/{enabled,defrag,shmem_enabled}= reduced to the bracketed choice (="[madvise]"= → ="madvise"=);
+  per-size =hugepages-*kB/enabled= when present (mTHP).
+- Mounts: from =/proc/self/mountinfo=: every =tmpfs= at =/dev/shm= and every =hugetlbfs= (mount point, =pagesize=, =mode=, =size=);
+  =statvfs= size of each.
+- vm sysctls: =vm.swappiness=, =vm.zone_reclaim_mode=, =vm.overcommit_memory=, =vm.compaction_proactiveness=, =vm.nr_hugepages=, =vm.max_map_count=, =kernel.numa_balancing=.
+- KSM: =/sys/kernel/mm/ksm/run=.
+- Process limits of the collector itself: =RLIMIT_MEMLOCK=, =RLIMIT_NOFILE= (=resource.getrlimit=) → settings.
+
+** dimms (hardware)
+- Needs root. Order:
+  1. cmd =sudo -n dmidecode -t memory= (exits at once without a NOPASSWD rule);
+  2. the saved file =~/.local/share/hostinv/<host>.dmidecode.txt= (location configurable);
+  3. else ={"unavailable": "dmidecode needs root; run `hostinv dimms` once"}=.
+- =hostinv dimms= runs =sudo dmidecode -t memory= interactively once and saves the file (0600).
+- Parse each =Memory Device= block; skip =No Module Installed=; keep:
+  =Locator=, =Bank Locator=, =Size= (bytes), =Type=, =Speed= and =Configured Memory Speed= (MT/s numbers), =Rank=, =Data Width=, =Manufacturer=, =Part Number=.
+- Record =source= (="sudo"= / ="saved file <path> (<mtime>)"=) and warn when the saved file is older than the last boot *and* MemTotal changed.
+- Derived: =channels_populated=, =total_bytes=, =speed_mt_s= (min of configured speeds), =mixed= (parts differ).
+- Never keep =Serial Number= / =Asset Tag= — not in JSON, and scrubbed from the raw file.
+- Without root, also try =/sys/devices/system/edac/mc/mc*/dimm*/{size,dimm_mem_type,dimm_label}= (works when EDAC is loaded).
+
+** kernel (settings)
+- From =/proc/cmdline=: =isolcpus=, =nohz_full=, =rcu_nocbs=, =irqaffinity=, =mitigations=, =hugepagesz= / =hugepages=, =default_hugepagesz=, =amd_pstate=, =intel_pstate=, =processor.max_cstate=, =idle==.
+- sysctls: =kernel.perf_event_paranoid=, =kernel.kptr_restrict=, =kernel.nmi_watchdog=, =kernel.sched_autogroup_enabled=, =kernel.timer_migration=, =kernel.sched_rt_runtime_us=.
+- Clock source: =/sys/devices/system/clocksource/clocksource0/{current_clocksource,available_clocksource}=.
+- irqbalance running: scan =/proc/*/comm= (no =pgrep= dependency).
+- cgroup limits on the collector's own process: =/proc/self/cgroup= → =cpu.max=, =cpuset.cpus.effective=, =memory.max= (a container or systemd slice can cap the benchmark silently).
+- Own CPU affinity: =os.sched_getaffinity(0)=.
+
+** security (platform)
+- =/sys/devices/system/cpu/vulnerabilities/*= → name: text.
+
+** network (hardware: driver/PCIe; settings: rings, coalesce, offloads, IRQ affinity, MTU; volatile: state, addresses)
+- Interfaces: cmd =ip -j addr= (fallback: =/sys/class/net/*=).
+- Per interface:
+  - =mtu=, =operstate= (volatile), =kind= (=ip -j -d link=: bond, bridge, veth, wireguard ...), =master=;
+  - physical? (=/sys/class/net/<if>/device= exists); bonding mode + slaves;
+  - queue counts (=queues/rx-*=, =queues/tx-*=);
+  - physical only: cmd =ethtool -i/-g/-c/-l/-k <if>=; speed / duplex from sysfs (=-1= or error when link down → =unavailable=);
+  - PCIe: =device/{current_link_speed,current_link_width,max_link_speed,max_link_width}=; =pci_address=;
+  - IRQs: lines in =/proc/interrupts= naming the interface or its PCI address → =/proc/irq/<n>/smp_affinity_list=.
+- Skip =lo= details beyond MTU. Skip =veth*= / =docker*= / =br-*= unless asked (=network.include_virtual=).
+- Offloads kept: GRO, GSO, TSO, LRO, rx/tx checksumming, rx-udp-gro-forwarding.
+- Net sysctls: =net.core.{rmem_max,wmem_max,rmem_default,wmem_default,netdev_max_backlog,busy_poll,busy_read}=, =net.ipv4.{udp_mem,tcp_rmem,tcp_wmem}=.
+
+** time (settings; offsets volatile)
+- chrony: cmd =chronyc -c tracking= (CSV: stable to parse) → reference, stratum (settings); offset, skew (volatile).
+- else =timedatectl show= → =NTPSynchronized=.
+- PTP: =/dev/ptp*= and =/sys/class/ptp/*/clock_name=.
+
+** software (software)
+- Tool versions: =perf --version=, =strace -V=, =gcc --version= / =clang --version= (first line), =cmake --version=, =python=.
+- Repository: when collected from inside a git repo, =git describe --always --dirty= and =git rev-parse HEAD=.
+- Registered consumer collectors add their own (e.g. ={"my-bench": {"version":…, "compiler":…, "flags":…, "git":…}}=).
+- Version consistency checks are the consumer's job, but =hostinv= gives the hook: =register_check(fn)=.
+  - Example worth having: a client library linked into a binary differs from the version of the daemon on =PATH=.
+
+** self_test (volatile; optional)
+- Runs the native probe pinned to one CPU (default: the second physical core of the first L3 group; =--cpu=).
+- Measures, in < 10 s:
+  - =tsc_hz=: TSC ticks over =CLOCK_MONOTONIC_RAW= across 200 ms, median of 5;
+  - =read_bw_gbps=: sum over a 1 GiB buffer, 3 reps, median;
+  - =dram_latency_ns=: random pointer chase over 256 MiB, one pointer per 64 B line, 20 M loads.
+- Prints one JSON line. Timeout 60 s → =unavailable=.
+- Use: a 10 % drift between two inventories of the same hardware hash means something is off (thermal, DIMM speed, power).
+
+* State snapshot (=snapshot()=, every run)
+- Cheap, no commands, sysfs/procfs only.
+- Fields:
+  - =time= (ISO), =loadavg=, =uptime_s=;
+  - =governor= (set of values over policies), =boost=, =epp=, =thp=, =smt_control=, =on_ac=, =platform_profile=;
+  - =cpu_khz=: current frequency of *the CPUs the caller names* (=snapshot(cpus=[…])=), plus min / max over all;
+  - =temps_c=: hwmon sensors named =k10temp=, =coretemp=, =zenpower=, =acpitz= (label → °C);
+  - =throttle=: =/sys/devices/system/cpu/cpu*/thermal_throttle/*_count= sum (Intel) when present;
+  - =hugepages_free= per size;
+  - =busy_procs=: top 5 processes by CPU since the previous snapshot (from =/proc/*/stat= deltas), excluding the caller's own process tree.
+- =drift(base, now) -> list[str]=: names of fields that changed in a way that matters:
+  - any change in governor, boost, epp, thp, smt_control, on_ac, platform_profile;
+  - =loadavg[0]= rose by > 1.0;
+  - any temp > a configurable limit (default 95 °C) or throttle count rose;
+  - =hugepages_free= below what the caller says it needs (optional argument).
+- Consumers store the snapshot list per run and flag the run with =drift= output (e.g. =boost-changed@end=).
+
+* Diff (=diff(a, b)=)
+- Walk both inventories; output entries =(path, a_value, b_value, severity)=.
+- Severity:
+  - =breaking=: hardware hash differs (different machine or part);
+  - =major=: any =settings= change, microcode, kernel version, mitigations, self-test drift > 10 %;
+  - =minor=: other =platform= / =software= changes;
+  - =info=: volatile fields (only with =--all=).
+- Lists compared as sets where order means nothing (flags, addresses); topology lists as-is.
+- =compatible(a, b, allow={"software"})= → bool, for notebooks to filter which runs go on one chart.
+
+* Checks (=check(inv)=)
+- Each check: =id=, =level= (=info= / =warn= / =error=), =message=, =fix= (one line: the command or setting).
+- Built-in:
+  | id                         | Fires when                                                         |
+  |----------------------------+--------------------------------------------------------------------|
+  | =governor-not-performance= | any policy governor ≠ =performance= (and driver not in active EPP mode with EPP = =performance=) |
+  | =mixed-governors=          | policies differ                                                    |
+  | =on-battery=               | =on_ac= is false                                                   |
+  | =boost-on=                 | boost true (info: run-to-run variance, not an error)               |
+  | =thp-never= / =thp-shmem-never= | THP disabled where a consumer said it needs it                 |
+  | =no-hugepages=             | no huge pages of a size the consumer requested                     |
+  | =hugetlbfs-not-writable=   | a hugetlbfs mount exists but the user cannot create files in it    |
+  | =perf-paranoid=            | =perf_event_paranoid= > 2 (no counters) / > -1 (no tracepoints): info |
+  | =memlock-low=              | =RLIMIT_MEMLOCK= < what the consumer asked for                     |
+  | =irqbalance-with-isolcpus= | irqbalance running while =isolcpus= is set                         |
+  | =non-tsc-clocksource=      | clock source ≠ =tsc= on x86                                        |
+  | =no-invariant-tsc=         | =constant_tsc= or =nonstop_tsc= missing                            |
+  | =smt-off=                  | info only                                                          |
+  | =cgroup-capped=            | =cpu.max= not =max=, or cpuset smaller than online CPUs           |
+  | =virtualised=              | =systemd-detect-virt= ≠ =none=                                     |
+  | =dimms-unknown=            | DIMMs unavailable (tells how to save them)                         |
+  | =busy-host=                | load average > 1 at collection                                     |
+- Consumers pass requirements: =check(inv, needs={"hugepages_2m": 520, "thp_shmem": "advise", "memlock_bytes": 2<<30})=.
+
+* Privacy (inventories get committed to git)
+- Default =redact=True=:
+  - MAC addresses → first 3 octets (vendor OUI) + =xx:xx:xx=;
+  - IPv4/IPv6 addresses of non-loopback interfaces → dropped (keep prefix length and count);
+  - DMI serials, UUIDs, DIMM serials / asset tags: never read or scrubbed from raw text (regex over =Serial Number:=, =UUID:=, =Asset Tag:=);
+  - Wi-Fi SSIDs: never read;
+  - environment variables: never stored except =GLIBC_TUNABLES= and an allow-list the consumer gives.
+- Raw files go through the same scrubber before writing.
+- =--no-redact= exists for local debugging; it prints a warning and writes nowhere under a git work tree unless forced.
+
+* CLI (=hostinv=, typer + rich)
+| Command                                   | Does                                                                 |
+|-------------------------------------------+----------------------------------------------------------------------|
+| =hostinv show [--section S] [--json]=     | Collect and pretty-print (rich tree / tables); nothing written       |
+| =hostinv collect --out DIR [--self-test] [--cpu N] [--sysfs-tar]= | Collect and save =<host>.json= + raw                |
+| =hostinv check [FILE] [--needs needs.yaml]= | Run checks (on a file or live); exit 1 if any =error=              |
+| =hostinv diff A B [--all] [--json]=       | Table of differences by severity; exit 0 same / 1 minor / 2 major / 3 breaking |
+| =hostinv snapshot [--cpus 3,4]=           | Print the state snapshot                                            |
+| =hostinv topology=                        | L3 groups, SMT pairs, NUMA, as a rich table                          |
+| =hostinv dimms=                           | Save DIMM details once with sudo (prompts)                          |
+- =needs.yaml= example:
+  #+begin_src yaml
+  hugepages_2m: 520
+  hugepages_1g: 1
+  thp_shmem: advise
+  memlock_bytes: 2147483648
+  governor: performance
+  #+end_src
+
+* Library API
+#+begin_src python
+import hostinv
+
+topo = hostinv.topology()                                   # cached; for CPU placement
+inv  = hostinv.collect(self_test_cpu=None, sysfs_tar=False) # -> Inventory (pydantic)
+hostinv.save(inv, out_dir)                                  # <host>.json + raw
+inv2 = hostinv.load(path)
+snap = hostinv.snapshot(cpus=[3, 4])
+flags = hostinv.drift(inv.state, snap)                      # ["boost-changed", ...]
+hostinv.diff(inv, inv2)                                     # -> list[DiffEntry]
+hostinv.check(inv, needs={...})                             # -> list[Check]
+hostinv.register("my-bench", fn, category="software")      # extra facts
+hostinv.register_check(fn)                                  # extra checks
+#+end_src
+- How a benchmark uses it (the intended flow):
+  1. At start: =collect()= once per host per testsuite → save in =results/<suite>/hosts/=; print checks; compare with the previous inventory in that folder, show =diff= (major and above).
+  2. Each run: =snapshot()= at prepare and at end → store in the run's metadata with the inventory's =hashes=.
+  3. After the run: =drift()= → flags on the run.
+  4. Notebook: load all inventories, group runs by =hashes.hardware= + =hashes.settings=, warn when a chart mixes groups.
+- Multi-host: the benchmark's remote agent calls the same API on each host and ships the JSON back; =hostinv= itself has no networking.
+
+* Tests (pytest)
+- Fixture trees under =tests/fixtures/<machine>/= (=sys/=, =proc/=, =etc/os-release=, canned command outputs as =cmd/<argv joined by _>.txt=).
+  - At least: a 2-CCD AMD laptop (SMT on, amd_pstate active, battery present), an Intel desktop (intel_pstate, no battery), a VM (no cpufreq, hypervisor flag), a minimal ARM box (no DMI).
+  - =hostinv capture-fixture DIR= (hidden command) copies the needed subset of the live machine, redacted, to grow fixtures.
+- Per collector: parsed output equals a checked-in expected JSON.
+- Topology: L3 groups, SMT siblings, physical cores per L3 on each fixture.
+- Boost normalisation: =intel_pstate/no_turbo= = 1 → =boost false=.
+- Hash stability:
+  - collecting the same fixture twice gives the same hashes;
+  - changing only a volatile field (temperature, address, link state, chrony offset) changes no hash;
+  - changing the governor changes only =settings= and =all=;
+  - changing a registered software version changes only =software= and =all=.
+- Unavailable: removing a file or making =run= fail gives ={"unavailable": …}= with a reason, never an exception or =None=.
+- Redaction: MAC / IP / serial patterns absent from JSON and raw output.
+- Diff severities and exit codes; =drift()= on hand-made snapshot pairs.
+- Checks: each built-in fires on a fixture made to trigger it, and not on a clean one.
+- CLI smoke via =typer.testing.CliRunner= against a fixture root (=HOSTINV_ROOT= env var).
+- One test marked =live= (skipped in CI) runs =collect()= on the real machine and asserts < 3 s and valid schema.
+
+* Lessons from an earlier implementation (do not repeat)
+- *One hash over everything, including the git commit* → changed on every commit; the "machine changed" warning was always on and ignored. → Hash groups.
+- *Chrony output, link state, IP addresses in the hashed part* → hash flips without any real change. → Volatile keys.
+- *=intel_pstate/no_turbo= used as =boost=* → inverted meaning. → Normalise to =boost: bool=.
+- *Only the default huge page size was read (=HugePages_Total=)*; 1 GiB counted separately by a hard-coded path. → Enumerate all sizes.
+- *DIMMs never recorded*: root needed, the save-once step was a separate recipe nobody ran. → =dimms-unknown= check with the exact fix, every time.
+- *Raw dmidecode output kept serial numbers* and was meant for git. → Scrub raw.
+- *MACs and IPs committed*. → Redact by default.
+- *=None= for unreadable files* → no reason given. → =unavailable= with reason, everywhere.
+- *Drift compared only governor, boost, THP*; a laptop unplugged mid-run went unnoticed. → Add power, EPP, SMT, temps, throttle, load.
+- *Current frequency as min/max over all CPUs* → hides the two CPUs the benchmark used. → Caller names its CPUs.
+- *Self-test ran on CPU 0 by default* (the busiest CPU: IRQs, housekeeping). → Second physical core of the first L3 group.
+- *lspci -vv saved raw but never parsed*; most of it needs root. → Parse only NIC PCIe link from sysfs; drop =lspci -vv= unless =--raw-lspci=.
+- *Topology computed separately* in three places (hello, inventory, a benchmark tool). → One cached =topology()=.
+- *Inventory spec copied into each benchmark spec*, slightly different each time. → One package, imported.
+- *No diff command*: comparing two machines meant reading JSON by eye. → =hostinv diff=.
+
+* Later (not now)
+- PMU / perf counter availability probe (which hardware events open at the current paranoid level).
+- RAPL power reading in snapshots (=/sys/class/powercap/intel-rapl*/energy_uj=, AMD too on new kernels).
+- resctrl (L3 CAT / MBA) state.
+- BIOS settings via vendor tools.
+- HTML report of a diff.
+
+* Deliverables
+1. =hostinv= package with all collectors, =snapshot=, =drift=, =diff=, =check=, redaction, schema v1 models.
+2. =hostinv-probe= C file + build recipe.
+3. CLI commands above, rich output.
+4. Fixture trees (4 machines) + tests above, all passing; =ruff= clean.
+5. =README.org=: install, the CLI, the library flow, the privacy rules, how to save DIMMs, the hash groups table.

@@ -1,0 +1,524 @@
+#+TITLE: wbench — spec: the fastest way to write messages into shared memory
+#+DATE: 2026-12-13
+#+STARTUP: content
+
+- You are building *wbench*, a standalone benchmark.
+- This file is the whole brief.
+  - read all of it before writing code;
+  - MUST = do exactly that;
+  - open choice = pick the simplest option that works; record it in =DECISIONS.org=.
+- Standalone:
+  - build it in a brand-new, empty repository;
+  - it depends on nothing outside this file and the tools listed in [[*Toolchain and build][Toolchain and build]];
+  - every host fact it needs is read at run time; nothing is hard-coded for one machine.
+
+* Motive
+- Question: *what is the fastest way for one writer to put messages into a shared-memory region?*
+  - "fastest" = most messages/s and GB/s, fewest cycles per byte, at each message size.
+  - "a way" = region creation x page size x store instruction x fill pattern x fence policy.
+- Why it matters:
+  - a shared-memory message ring (one writer, many readers in other processes) spends much of its
+    time storing messages into the shared region;
+  - the obvious implementation is plain =memcpy= (header) + =memset= / =memcpy= (payload);
+  - nobody has measured that against the alternatives on this hardware;
+  - the winner here becomes the store routine of such a ring.
+- Why a separate benchmark:
+  - in the ring, store cost is mixed with cache-line hand-off to readers;
+  - here we isolate the writer, so the number is the store path alone;
+  - reader effects come later as an optional axis (see [[*Later][Later]]).
+- Questions to answer:
+  1. Which store method is fastest per message size, 64 B .. 64 KiB?
+  2. Does region creation (=shm_open=, =memfd=, SysV, anonymous shared, hugetlb) change steady-state speed, or only first-touch cost?
+  3. What do page faults cost on first touch, and how much do 2 MiB pages save?
+  4. When do non-temporal stores win, and what does their fence cost per message?
+  5. Does staging the message in L1 then copying beat writing it in place?
+  6. How many syscalls, page faults, TLB misses and cache misses does each way cost?
+
+* Toolchain and build
+- Languages:
+  - =wbench-core= (the timed part): C++20;
+  - driver, CLI, analysis: Python 3.12+;
+  - notebook: marimo.
+- C++ build:
+  - clang (LLVM 18+) or gcc 13+; CMake + Ninja;
+  - flags: =-O3 -march=native -fno-omit-frame-pointer=; option =-DWBENCH_NATIVE=OFF= drops =-march=native=;
+  - AVX-512 methods compiled only when =__AVX512F__= is defined; otherwise they report =skipped: no AVX-512=;
+  - bake build facts into the binary (compiler + version, flags, git commit + dirty) and print them with =wbench-core --version=.
+- Python packages: =typer=, =rich=, =pydantic= (v2), =pyyaml=, =polars=, =pyarrow=, =plotly=, =marimo=, =pytest=.
+- Environment (pick one, record in =DECISIONS.org=):
+  - preferred: a Nix flake with a dev shell (=nix develop=) providing all of the above plus =perf=, =strace=, =objdump= (binutils);
+    - trap: the Nix cc-wrapper silently drops =-march=native= unless =NIX_ENFORCE_NO_NATIVE=0= is set in the shell;
+  - otherwise: system compiler + =uv= for Python, with tools documented in the README.
+- =justfile= recipes:
+  - =just build=, =just test=, =just smoke= (=wbench run testsuites/smoke.yaml=),
+    =just run SUITE=, =just notebook= (=marimo edit notebooks/write.py=), =just host=.
+
+* Repository layout
+#+begin_example
+CMakeLists.txt
+flake.nix / justfile / README.md / DECISIONS.org
+src/
+  main.cpp            wbench-core: arg parsing, one run, outputs
+  methods.hpp         fill + copy methods, fences
+  region.hpp          create / pages / prefault / destroy
+  timing.hpp          TSC calibration, rdtsc / rdtscp, pinning
+  counters.hpp        perf_event_open group, rusage, /proc readers
+  message.hpp         header, payload pattern, verify
+tests/                C++ tests (CTest) incl. disassembly check script
+wbench/               Python package
+  cli.py              typer app
+  suite.py            YAML schema (pydantic) + expansion + run ids
+  plan.py             feasibility (huge pages, AVX-512, fd for pwrite)
+  host.py             host facts (host.json)
+  runner.py           spawns wbench-core, perf / strace wrappers, timeouts
+  results.py          runs.csv / parquet from run folders
+tests_py/             pytest
+testsuites/           smoke.yaml, write-1g.yaml
+notebooks/write.py    marimo
+results/              output (commit it)
+#+end_example
+
+* Host setup (one-time, outside the benchmark)
+- The benchmark never changes system settings itself; it reports them and skips what isn't possible.
+- Document these in the README; =wbench host= checks each and prints the fix.
+| Need | Check | How to enable (NixOS shown; other distros: same sysctl / kernel parameter) |
+|------+-------+------------------------------------------------------------------------------|
+| 2 MiB huge pages for a 1 GiB region | =/proc/meminfo= =HugePages_Total= >= 512 | =boot.kernel.sysctl."vm.nr_hugepages" = 520;= |
+| 1 GiB huge pages | =/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages= >= 1 | =boot.kernelParams = [ "hugepagesz=1G" "hugepages=1" ];= (reboot) |
+| User-writable hugetlbfs | a hugetlbfs mount with =mode=1777= per page size | =fileSystems."/mnt/hugepages-2M" = { device = "hugetlbfs"; fsType = "hugetlbfs"; options = [ "pagesize=2M" "mode=1777" ]; };= (and =-1G= with =pagesize=1G=) |
+| THP for shm | =/dev/shm= mount option =huge==, =/sys/kernel/mm/transparent_hugepage/shmem_enabled= | =advise= is enough (the bench calls =madvise(MADV_HUGEPAGE)=) |
+| Syscall tracepoints in =perf stat= | =/proc/sys/kernel/perf_event_paranoid= <= -1, tracefs readable | =boot.kernel.sysctl."kernel.perf_event_paranoid" = -1;= (optional; =strace= works without) |
+| =mlock= of 1 GiB | =ulimit -l= | =security.pam.loginLimits= memlock unlimited |
+- hugetlbfs mount paths are configurable (=host.hugetlbfs_2m=, =host.hugetlbfs_1g= in the testsuite); default: look for any hugetlbfs mount with the right =pagesize= that the user can write.
+
+* Host facts (=host.json=, collected by =wbench host= and at the start of every testsuite)
+- Missing permission is not an error: record ={"unavailable": reason}=.
+- Collect:
+  - CPU: model, microcode, flags (=avx2=, =avx512f=, =erms=, =fsrm=, =clwb=, =movdiri=) from =/proc/cpuinfo=;
+  - topology from sysfs:
+    - CPUs sharing an L3: =/sys/devices/system/cpu/cpu*/cache/index*/{level,shared_cpu_list}=;
+    - SMT siblings: =cpu*/topology/thread_siblings_list=;
+    - NUMA: =/sys/devices/system/node/node*/cpulist=;
+  - caches: size, line size, ways per level (=cache/index*/=);
+  - frequency: driver, governor, boost, EPP (=/sys/devices/system/cpu/cpufreq/=);
+  - memory: =MemTotal=, huge pages per size, THP =enabled= / =defrag= / =shmem_enabled=, =/dev/shm= and hugetlbfs mount options;
+  - kernel: version, command line, =perf_event_paranoid=, mitigations (=/sys/devices/system/cpu/vulnerabilities/*=);
+  - glibc: version (=ldd --version= or =gnu_get_libc_version=), tunables (=ld.so --list-tunables=, =GLIBC_TUNABLES=);
+  - tools: =perf --version=, =strace -V=;
+  - build: =wbench-core --version=;
+  - hash of all the above: stored in every =run.json=; warn when runs being compared differ.
+- =host.cpu: auto= picks the writer CPU:
+  - the second physical core (first hardware thread) of the first L3 group;
+  - never a CPU in =reserve_cpus= or its SMT sibling;
+  - record the chosen CPU and its L3 group.
+
+* wbench-core interface
+- One process = one run. Args are the run's params as =--key value= plus =--out DIR=.
+- stdout: one JSON line at the end, the run summary (what =runs.csv= needs); stderr: logs.
+- Exit codes: 0 ok, 2 skipped (reason on stdout as ={"status":"skipped","reason":...}=), 1 failed.
+- Writes into =--out=: =blocks.csv=, =counters.json=.
+- The driver:
+  - spawns it with =taskset= / affinity already set, and the binary pins itself again;
+  - applies a timeout (=max_pass_s * (passes + warmup_passes + 2) + 30 s=);
+  - wraps it in =perf stat= / =perf record= / =strace -c -f= when =perf= asks for it.
+
+* Glossary
+| Term         | Meaning |
+|--------------+---------|
+| Region       | The shared-memory area written into. Fixed at 1 GiB in the shipped testsuite, configurable |
+| Message      | =msg_size= bytes = header + payload. *=msg_size= includes the header* |
+| Header       | First 32 B of every message (layout below) |
+| Payload      | =msg_size - 32= bytes; every byte = =seq & 0xff= |
+| Pass         | Writing messages back to back from offset 0 to the end of the region once |
+| First touch  | The first pass over a freshly created region: includes page faults |
+| Steady       | Later passes over the same, already faulted-in region |
+| Block        | 1 MiB of consecutive messages (or 1 message if larger): the unit of timing |
+| Method       | The store instruction path (=memset=, =avx512_nt=, ...) |
+| Create       | How the region is made (=shm_open=, =memfd=, ...) |
+| Pages        | Page size backing the region: =4k=, =thp=, =2m= (hugetlb), =1g= (hugetlb) |
+| Pattern      | =fill= (write the payload pattern in place) or =stage= (build the message in an L1 buffer, then copy it in) |
+| Run          | One combination of the above at one =msg_size= |
+| Testsuite    | A YAML file that expands into runs |
+
+* Message layout
+- *=msg_size= is the whole message, header included.*
+  - testsuite sweeps =msg_size= = 64, 128, 256, ..., 65536 (11 sizes);
+  - payload = =msg_size - 32=, so 64 B carries 32 B of payload.
+- Header (32 B, little-endian):
+  #+begin_src c++
+  struct MsgHeader {
+    uint64_t seq;       // message number within the pass
+    uint64_t t_write;   // TSC when the writer started this message
+    uint32_t len;       // = msg_size
+    uint32_t flags;
+    uint64_t reserved;  // keeps the header 32 B, 2 per cache line
+  };
+  static_assert(sizeof(MsgHeader) == 32);
+  #+end_src
+- Placement in the region:
+  - messages back to back, stride = =msg_size= rounded up to =align= (default 64);
+  - with power-of-two sizes >= 64 there is no padding and every message starts on a cache line;
+  - messages per pass = =region_size / stride= (1 GiB / 64 B = 16,777,216).
+- How the header is written:
+  - =pattern: stage=: header + payload are built in a staging buffer, the method copies all =msg_size= bytes;
+  - =pattern: fill=: the method writes the whole message:
+    - header with 8 B stores of the same kind (plain =mov= for cached methods, =movnti= for NT methods);
+    - payload with the method's fill;
+    - so an NT method never mixes cached and NT stores in one line.
+
+* Methods
+- All methods MUST:
+  - write exactly =msg_size= bytes per message;
+  - leave the region verifiable (header + payload pattern);
+  - not be optimised away (=asm volatile("" ::: "memory")= after each block);
+  - for NT stores: =sfence= per the =fence= setting, and always before the timer stops.
+- Fill methods (=pattern: fill=):
+  | Name          | How |
+  |---------------+-----|
+  | =byte_loop=   | 1 B stores; vectorisation + unrolling disabled (baseline floor) |
+  | =u64_loop=    | 8 B stores; vectorisation + unrolling disabled |
+  | =u64_unroll8= | 8 x 8 B stores per iteration; vectorisation disabled |
+  | =autovec=     | plain u64 loop; compiler picks (expect AVX-512 with =-march=native=) |
+  | =memset=      | =std::memset= (glibc chooses the instructions) |
+  | =avx2=        | =_mm256_store_si256= |
+  | =avx2_nt=     | =_mm256_stream_si256= |
+  | =avx512=      | =_mm512_store_si512=, 4 per 256 B |
+  | =avx512_nt=   | =_mm512_stream_si512=, 4 per 256 B |
+  | =rep_stosb=   | inline =rep stosb= |
+  | =pwrite=      | =pwrite(fd, msg, msg_size, offset)=: syscall path, only for fd-backed regions |
+- Copy methods (=pattern: stage=):
+  | Name          | How |
+  |---------------+-----|
+  | =memcpy=      | =std::memcpy= |
+  | =avx2_copy=   | 32 B loads + stores |
+  | =avx512_copy= | 64 B loads + stores |
+  | =avx512_nt_copy= | 64 B loads + NT stores |
+  | =rep_movsb=   | inline =rep movsb= |
+  | =pwrite=      | as above |
+- Staging buffer (=stage=):
+  - one =msg_size= buffer, 64 B aligned, hot in L1/L2;
+  - the writer rebuilds the message in it each time (header + payload pattern), then copies it in;
+    - so the copy reads hot data, as a real producer would;
+  - payload rule (every byte = =seq & 0xff=) means the whole buffer changes every message:
+    - the refill happens inside the timed region: it is real producer work;
+    - record =stage_fill_ns= from a calibration pass (stage only, no copy) so it can be subtracted.
+- Fence policy (=fence=, NT methods only; ignored otherwise):
+  - =per_message=: =sfence= after every message (what a ring must do before publishing it);
+  - =per_block=: =sfence= after each 1 MiB block;
+  - =end=: one =sfence= at the end of the pass.
+- Record per run, from the binary:
+  - the compiler, flags, and whether AVX-512 was compiled in;
+  - for =memset= / =memcpy=: the glibc version and =GLIBC_TUNABLES=
+    (glibc switches to NT stores above =x86_non_temporal_threshold=; record its value via =ld.so --list-tunables=).
+- A test MUST disassemble each method's hot loop (=objdump -d=) once and check the
+  expected instruction is present (=vmovntdq=, =rep stos=, =vmovdqa64=, ...).
+
+* Region creation and pages
+| Create        | Calls | Pages it supports |
+|---------------+-------+-------------------|
+| =shm_open=    | =shm_open= + =ftruncate= + =mmap(MAP_SHARED)= | =4k=, =thp= (if =/dev/shm= mounted =huge=always= or =shmem_enabled= allows) |
+| =memfd=       | =memfd_create= + =ftruncate= + =mmap= | =4k=, =thp=, =2m= / =1g= (=MFD_HUGETLB=) |
+| =sysv=        | =shmget= + =shmat= | =4k=, =2m= (=SHM_HUGETLB=) |
+| =anon_shared= | =mmap(MAP_SHARED \vert MAP_ANONYMOUS)= | =4k=, =thp= |
+| =hugetlbfs=   | file on a hugetlbfs mount + =mmap= | =2m=, =1g= |
+- Pre-fault options (=prefault=):
+  - =none=: page faults land in the first pass;
+  - =populate=: =MAP_POPULATE=;
+  - =madvise=: =madvise(MADV_POPULATE_WRITE)= (Linux 5.14+), fall back to =MADV_WILLNEED= and record which;
+  - =touch=: write one byte per page before timing;
+  - =mlock=: =mlock= the region (check =RLIMIT_MEMLOCK=; record failures).
+- =thp= requests:
+  - =madvise(MADV_HUGEPAGE)= on the region;
+  - then *verify* from =/proc/self/smaps= (=ShmemPmdMapped=, =AnonHugePages=, =FilePmdMapped=) how much is really huge;
+  - record =huge_bytes= per run; never trust the request alone.
+- A combination that can't be made (no huge pages reserved, no permission):
+  - run status =skipped: <reason>=, not =failed=;
+  - planning (=wbench plan=) MUST show these before anything runs.
+- Region cleanup after each run: =munmap=, =close=, =shm_unlink= / =IPC_RMID=; verify nothing is left in =/dev/shm=.
+
+* Timing
+- Pin the writer to one CPU (=--cpu=, =pthread_setaffinity_np=) before anything else.
+- TSC calibrated against =CLOCK_MONOTONIC_RAW= at startup; record =tsc_hz=.
+- Time per block, not per message:
+  - =rdtsc= at block start, =rdtscp= + =lfence= at block end;
+  - one block = 1 MiB of messages (one message when =msg_size= > 1 MiB, n/a here);
+  - per-message timing would cost ~20 ns of =rdtsc= at 64 B: too much.
+- A run:
+  1. create the region (timed separately: =create_ns=);
+  2. prefault (timed separately: =prefault_ns=);
+  3. first-touch pass (phase =first_touch=);
+  4. =warmup_passes= steady passes (phase =warmup=, recorded, not in headlines);
+  5. =passes= steady passes (phase =steady=);
+  6. verify a sample of messages (every 4097th, plus first and last): header + payload;
+  7. destroy the region.
+- Headline numbers per run, from =steady= passes:
+  - =gb_per_s=, =msgs_per_s=, =ns_per_msg=, =cycles_per_byte=;
+  - min / median / max across passes;
+  - also the same three for =first_touch=.
+- Repeats:
+  - =repeats= creates a fresh region each time (different physical pages);
+  - report median across repeats; keep every repeat as its own row.
+
+* Considerations (what can make a result wrong or misleading)
+- Region size vs caches:
+  - 1 GiB is far past any L3 (tens of MiB per L3 group on current desktop / server CPUs), so steady passes measure *DRAM write bandwidth from one core*;
+  - a real ring is often small enough to live in L2/L3: results can differ there;
+  - =region_size= stays configurable; the shipped testsuite uses 1 GiB as asked.
+- Read-for-ownership (RFO):
+  - a normal store to a line not in cache first reads the line from DRAM;
+  - so cached stores move ~2x the bytes over the memory bus;
+  - NT stores skip the RFO: expect them to win at 1 GiB, if writes are full lines.
+- NT store caveats:
+  - partial lines (< 64 B or misaligned) make write-combining buffers flush partly full: slow;
+  - the line ends up in DRAM, *not in cache*: a reader then pays DRAM latency;
+    - so "fastest write" here may be "slowest hand-off" in the ring;
+    - state this next to every NT result.
+  - =sfence= per message (needed before publishing in a ring) can dominate at small sizes: measure =per_message= explicitly.
+- =rep stosb= / =rep movsb=:
+  - fast-string microcode (ERMS / FSRM) has a start-up cost; slow for small sizes, strong for large;
+  - for large sizes the CPU may use NT-like stores internally (vendor-specific): compare against =avx512_nt=.
+- glibc =memset= / =memcpy=:
+  - pick AVX2 / AVX-512 / =rep stos= / NT stores by size and by tunables;
+  - a 64 KiB message is below the NT threshold, so =memcpy= uses cached stores even into a 1 GiB region;
+  - record glibc version + thresholds; result is "glibc on this host", not a law.
+- AVX-512 frequency:
+  - Zen 4 does not down-clock for AVX-512; many Intel CPUs do;
+  - record average frequency per run (=cycles / ref_cycles= or =cpu_mhz= sampled).
+- Page faults:
+  - 1 GiB of 4 KiB pages = 262,144 faults on first touch; 2 MiB pages = 512;
+  - first-touch cost belongs to create + prefault in a real system: report it separately, never mixed into steady numbers.
+- TLB:
+  - 1 GiB of 4 KiB pages needs 262,144 TLB entries: streaming writes miss the dTLB every 4 KiB;
+  - huge pages remove most of that; the counters show it (=dtlb_miss= per KiB).
+- THP is not guaranteed:
+  - shmem THP depends on =/sys/kernel/mm/transparent_hugepage/shmem_enabled= and the mount option;
+  - always verify with =smaps= (see above).
+- Huge pages need reserving:
+  - most hosts reserve none by default (=nr_hugepages= = 0); 1 GiB of 2 MiB pages needs 512;
+  - 1 GiB pages need =hugepagesz=1G hugepages=N= at boot;
+  - see [[*Host setup][Host setup]]; =wbench host= reports what is reserved.
+- Creation method:
+  - expected to change only first touch and page size, not steady stores (same RAM pages);
+  - if steady numbers differ across =create= at the same =pages=, that is a finding: investigate before trusting it.
+- Payload content:
+  - write the =seq & 0xff= pattern, not zeros: no path special-cases it, and it is verifiable.
+- Compiler:
+  - =-O3 -march=native=; check the hot loop with =objdump= (see Methods);
+  - loops marked "no vectorise" must stay scalar: check that too.
+- Measurement noise:
+  - pinned writer, idle machine, governor =performance=, boost recorded, temperatures recorded before and after;
+  - the SMT sibling of the writer's core and the agent's core stay idle;
+  - one run at a time.
+- Single core limit:
+  - one core can't saturate DRAM on most CPUs; this measures per-writer cost, which is what a ring writer has;
+  - =threads= > 1 is [[*Later][later]].
+- Time budget:
+  - fast methods: ~1 GiB / 20 GB/s ≈ 50 ms per pass;
+  - =byte_loop= / =pwrite= at 64 B: seconds per pass: cap with =max_pass_s= and record =truncated=true=.
+
+* Counting syscalls, faults and hardware events
+- Goal: explain every result with counts, not guesses. Each source below is cheap
+  enough for every run unless marked otherwise.
+- Free, no permission needed (MUST, every run, per phase):
+  - =getrusage(RUSAGE_THREAD)=: =ru_minflt=, =ru_majflt=, =ru_nvcsw=, =ru_nivcsw=;
+  - =/proc/self/smaps_rollup= before and after: =Rss=, =Shmem=, =ShmemPmdMapped=, =AnonHugePages=;
+  - =/proc/vmstat= deltas: =pgfault=, =thp_fault_alloc=, =thp_fault_fallback=, =thp_file_alloc=;
+  - =/proc/self/status=: =HugetlbPages=, =VmLck=.
+- =perf_event_open= in-process counters (MUST, =perf: counters=, works at =perf_event_paranoid = 2=):
+  - user space only (=exclude_kernel=1=);
+  - =cycles=, =instructions=, =ref-cycles= (if available), =LLC-load-misses=, =dTLB-load-misses=, =dTLB-store-misses= (if available);
+  - software events: =page-faults=, =context-switches=, =cpu-migrations=;
+  - read at each block boundary -> per-block deltas in the time series;
+  - a counter that can't be opened is recorded as unavailable; the run still runs.
+- AMD / Intel memory events (=perf: stat=, optional):
+  - the driver wraps the run in =perf stat -e <list>=;
+  - pick events from =perf list= on the host (e.g. AMD =ls_any_fills_from_sys.*=, store / write-combining events);
+  - record the exact event names used; never assume a name exists.
+- Syscall counts:
+  - expected: 0 in the hot path for every method except =pwrite= (1 per message);
+  - this MUST be verified, not assumed. Ways, from cheapest:
+    1. self-count: the bench counts its own =pwrite= / =mmap= / =madvise= calls (always on);
+    2. =perf stat -e raw_syscalls:sys_enter,syscalls:sys_enter_pwrite64=:
+       - needs tracepoint access: =perf_event_paranoid= <= -1 or readable tracefs;
+       - many distros default to 2 (no tracepoints): see [[*Host setup][Host setup]];
+       - if not allowed: status of this metric = unavailable, with the reason;
+    3. =strace -c -f= (=perf: strace=):
+       - a *separate*, untimed run (ptrace slows every syscall);
+       - gives a per-syscall count table; store =strace.txt= in the run folder.
+- Where the cycles go (=perf: record=, optional, separate run):
+  - =perf record -g --user-callchains= + =perf report --stdio= text next to =perf.data=.
+- Headline numbers only from =perf: off= or =counters= runs; =run.json= records the mode.
+
+* Testsuite file (YAML)
+- Validated with a pydantic schema:
+  - unknown key = error with file, line and the nearest valid key;
+  - sizes accept =64=, =4k=, =64k=, =1g=.
+- Expansion:
+  - precedence: built-in defaults < file =defaults= < group =defaults= < group =matrix=;
+  - every combination of =matrix= lists is a run;
+  - keys that don't apply are dropped before hashing (e.g. =fence= for a non-NT method, =pwrite= with =anon_shared= -> skipped);
+  - runs are the union of groups, duplicates dropped;
+  - run id = =r<NNNN>-<6 hex of sha256(canonical params)>=; re-running skips runs with =status ok=.
+
+#+begin_src yaml
+# testsuites/write-1g.yaml
+name: write-1g
+description: Fastest way to write 64 B .. 64 KiB messages into a 1 GiB shm region, one core.
+
+host:
+  cpu: auto              # first free physical core on L3 group 0; or an explicit cpu number
+  reserve_cpus: []       # CPUs never used (nor their SMT siblings), e.g. one kept for the OS
+  hugetlbfs_2m: auto     # path of a writable hugetlbfs mount, pagesize=2M; auto = find one
+  hugetlbfs_1g: auto
+
+defaults:
+  region_size: 1g        # configurable; this suite only uses 1 GiB
+  align: 64
+  create: shm_open
+  pages: 4k
+  prefault: populate
+  pattern: fill
+  fence: per_block
+  warmup_passes: 1
+  passes: 5
+  repeats: 3
+  max_pass_s: 5
+  perf: counters
+
+sizes: &sizes [64, 128, 256, 512, 1k, 2k, 4k, 8k, 16k, 32k, 64k]   # whole message, header included
+
+groups:
+  - name: fill-methods          # which store instruction, region fixed
+    matrix:
+      method: [byte_loop, u64_loop, u64_unroll8, autovec, memset, avx2, avx2_nt,
+               avx512, avx512_nt, rep_stosb, pwrite]
+      msg_size: *sizes
+
+  - name: copy-methods          # build in L1, then copy in
+    defaults: { pattern: stage }
+    matrix:
+      method: [memcpy, avx2_copy, avx512_copy, avx512_nt_copy, rep_movsb, pwrite]
+      msg_size: *sizes
+
+  - name: nt-fence              # what publishing every message costs with NT stores
+    matrix:
+      method: [avx512_nt, avx512_nt_copy]
+      fence: [per_message, per_block, end]
+      msg_size: *sizes
+
+  - name: regions               # does creation / page size matter? (first touch + steady)
+    matrix:
+      method: [memset, avx512, avx512_nt]
+      create: [shm_open, memfd, sysv, anon_shared, hugetlbfs]
+      pages: [4k, thp, 2m, 1g]
+      prefault: [none, populate]
+      msg_size: [64, 4k, 64k]
+
+  - name: syscalls              # separate, untimed: verify the syscall counts
+    defaults: { perf: strace, passes: 1, warmup_passes: 0, repeats: 1 }
+    matrix:
+      method: [memset, avx512_nt, rep_stosb, memcpy, pwrite]
+      msg_size: [64, 64k]
+#+end_src
+
+- Built-in defaults: the =defaults= block above, plus =threads: 1=, =reader: none=.
+- Also ship =testsuites/smoke.yaml=: =region_size: 64m=, 3 methods, sizes 64 / 4k / 64k, =passes: 1=, runs in < 10 s.
+
+* Results layout
+#+begin_example
+results/<testsuite>/
+  testsuite.yaml            exact copy of the file that ran
+  runs.csv                  one row per run: params + headline numbers
+  runs.parquet              same, typed
+  run.log                   one plain line per run
+  host.json                 CPU model, topology, caches, governor, boost, THP + shmem_enabled,
+                            nr_hugepages, /dev/shm mount options, kernel, glibc + tunables,
+                            compiler, git commit, perf_event_paranoid
+  r0007-1a2b3c/
+    run.json                full params, cpu, status, create/prefault times, huge_bytes,
+                            glibc thresholds, disassembly check, frequency, temps before/after
+    status                  ok | failed: <reason> | skipped: <reason>
+    blocks.csv              one row per block (time series)
+    counters.json           rusage, vmstat, smaps, perf totals per phase
+    perf/                   perf stat / record / strace output when enabled
+#+end_example
+- =blocks.csv= columns:
+  - =run_id, repeat, pass, phase, block, offset_bytes, t_ns, ns, bytes, msgs, gb_per_s,=
+    =cycles, instructions, llc_miss, dtlb_miss, page_faults=;
+  - =t_ns= = time since the run's first pass started (x axis for Grafana-style plots).
+- =runs.csv= columns, at least:
+  - every parameter; =status=; =header_bytes=, =payload_bytes=, =stride=, =msgs_per_pass=;
+  - =create_ns=, =prefault_ns=, =huge_bytes=;
+  - steady: =gb_per_s_{min,median,max}=, =msgs_per_s_median=, =ns_per_msg_median=, =cycles_per_byte=;
+  - first touch: =ft_gb_per_s_median=, =ft_page_faults=, =ft_ns_per_fault=;
+  - per KiB written: =llc_miss_per_kib=, =dtlb_miss_per_kib=, =instructions_per_kib=;
+  - =syscalls_per_msg= (self-count; tracepoint/strace count when available), =minflt=, =nivcsw=;
+  - =truncated=.
+
+* CLI (typer + rich)
+- One entry point: =wbench=.
+- Every command has =--help= with an example.
+- rich tables and progress; =--output classic= (or =WBENCH_OUTPUT=classic=) for plain lines.
+| Command | What |
+|---------+------|
+| =wbench validate SUITE.yaml= | schema check with file:line errors |
+| =wbench plan SUITE.yaml= | expand: run count, skipped runs + reasons (no huge pages, no fd for =pwrite=, ...), estimated time |
+| =wbench run SUITE.yaml [--only IDS] [--force] [--results DIR]= | run; live table: id, method, size, pages, steady GB/s, ns/msg, first-touch GB/s, status |
+| =wbench show results/<suite> [--best-by msg_size] [--where pages=4k]= | table from =runs.csv=; =--best-by= prints the winning method per size |
+| =wbench host= | print what =host.json= would contain; warn on noisy settings (governor not =performance=, THP off, no huge pages) |
+- The C++ binary =wbench-core= runs one run per invocation:
+  - args = one run's params as =--key value=;
+  - writes =blocks.csv=, =counters.json= and a summary JSON line on stdout;
+  - the Python driver spawns it pinned, enforces timeouts, wraps it in =perf stat= / =strace= when asked.
+
+* Visualisation (marimo + plotly)
+- =notebooks/write.py=; loads =results/*/runs.csv= + =blocks.csv= with polars.
+- Controls: testsuite, phase (=steady= / =first_touch=), pages, create, pattern, fence.
+- Panels:
+  1. *Best method per size*: line chart, x = =msg_size= (log2), y = steady GB/s, one line per method;
+     - a second y-axis toggle: ns per message;
+     - error bars = min / max across repeats.
+  2. *Heatmap*: method x =msg_size=, colour = GB/s, cell text = value; winner per column outlined.
+  3. *First touch vs steady*: grouped bars per (=create=, =pages=, =prefault=), at 64 / 4k / 64k.
+  4. *Time series* of one run (Grafana style): x = =t_ns=, y = per-block GB/s, colour = phase;
+     page-fault count on a second axis: shows the fault cliff and where steady state starts.
+  5. *NT fence cost*: GB/s vs =msg_size=, one line per =fence= value.
+  6. *Explain it*: scatter, x = =dtlb_miss_per_kib= or =llc_miss_per_kib=, y = GB/s, colour = method, symbol = pages.
+  7. *Syscalls and faults*: bar per method, =syscalls_per_msg= and =minflt= per GiB (log y).
+  8. *Host card*: =host.json= summary beside every chart; warn when compared runs come from different hosts or settings.
+- Chart rules:
+  - never mix =first_touch= and =steady= in one series;
+  - label NT results "lands in DRAM, not cache";
+  - same colour per method in every chart.
+
+* Tests (MUST pass with =just test=)
+- C++:
+  - every method x =msg_size= writes exactly =msg_size= bytes per message and nothing past the region end;
+  - verify passes for every method and pattern;
+  - header layout (=static_assert= + a byte-level check);
+  - disassembly check: each method's hot loop contains its expected instruction.
+- Python (pytest):
+  - schema errors; expansion; dropped keys; duplicate removal; stable run ids;
+  - plan marks impossible combinations =skipped= with a reason;
+  - =blocks.csv= -> headline numbers (median of passes, phases kept apart).
+- End to end: =wbench run testsuites/smoke.yaml= finishes with every run =ok= or =skipped=.
+
+* Later
+- =reader: same_l3 | cross_l3=: one reader thread streams the region behind the writer;
+  shows how each method's choice (cached vs NT) changes the reader's cost.
+- =threads: N=: several writers into disjoint parts of the region; where does DRAM saturate?
+- Small regions (=region_size= 256 KiB .. 32 MiB): ring-sized, cache-resident.
+- Turn the winner into a =write_method= option of a real shared-memory ring and measure it with readers attached.
+
+* Deliverables, in order
+1. =wbench-core= with 3 methods (=memset=, =avx512=, =avx512_nt=), =shm_open= + =4k=, block timing, verify.
+2. All methods, patterns, fences; C++ tests including the disassembly check.
+3. All creates, pages, prefault options, =smaps= verification, skip reasons.
+4. Counters: rusage, vmstat, perf_event_open; then =perf stat= / =strace= modes.
+5. Python: schema, plan, run, show (typer + rich); pytest.
+6. =smoke.yaml= end to end, then =write-1g.yaml=.
+7. marimo notebook.
+- After each step:
+  - tests green;
+  - commit;
+  - push.
