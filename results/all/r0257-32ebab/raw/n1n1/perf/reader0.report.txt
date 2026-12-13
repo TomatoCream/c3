@@ -1,0 +1,50 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 20K of event 'cycles:u'
+# Event count (approx.): 20996217955
+#
+# Overhead  Command    Shared Object         Symbol                                                                                                                                                     
+# ........  .........  ....................  ...........................................................................................................................................................
+#
+    84.68%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+            |
+            ---c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+               |          
+               |--79.46%--c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --5.22%--main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+    12.87%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run()
+            |
+            ---c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     2.36%  c3_worker  [vdso]                [.] __vdso_clock_gettime
+            |
+            ---__vdso_clock_gettime
+               |          
+                --2.32%--clock_gettime@@GLIBC_2.17
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+
+
+#
+# (Tip: To see callchains in a more compact form: perf report -g folded)
+#

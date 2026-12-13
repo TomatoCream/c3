@@ -1,0 +1,87 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 21K of event 'cycles:u'
+# Event count (approx.): 21117868214
+#
+# Overhead  Command    Shared Object         Symbol                                                                                                                                                              
+# ........  .........  ....................  ....................................................................................................................................................................
+#
+    59.19%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run()
+            |
+            ---c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+    23.38%  c3_worker  libaeron.so           [.] aeron_exclusive_publication_try_claim
+            |
+            ---aeron_exclusive_publication_try_claim
+               |          
+               |--20.46%--c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --2.92%--main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     5.12%  c3_worker  c3_worker             [.] memset@plt
+            |
+            ---memset@plt
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     3.63%  c3_worker  libc.so.6             [.] __memset_avx512_unaligned
+            |
+            ---__memset_avx512_unaligned
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     2.43%  c3_worker  [vdso]                [.] __vdso_clock_gettime
+            |
+            ---__vdso_clock_gettime
+               |          
+                --2.10%--clock_gettime@@GLIBC_2.17
+                          |          
+                          |--1.54%--c3::(anonymous namespace)::Worker::run()
+                          |          main
+                          |          __libc_start_call_main
+                          |          __libc_start_main@@GLIBC_2.34
+                          |          _start
+                          |          
+                           --0.56%--aeron_nano_clock
+                                     aeron_client_conductor_on_check_timeouts
+                                     aeron_client_conductor_do_work
+
+     2.33%  c3_worker  libaeron.so           [.] aeron_buffer_claim_commit
+            |
+            ---aeron_buffer_claim_commit
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     1.31%  c3_worker  libc.so.6             [.] __memset_avx512_unaligned_erms
+            |
+            ---__memset_avx512_unaligned_erms
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+
+
+#
+# (Tip: Create an archive with symtabs to analyse on other machine: perf archive)
+#

@@ -1,0 +1,11 @@
+# started on Sun Dec 13 15:48:22 2026
+
+21233691525,,cycles:u,2394346792,55.00,,
+55955360533,,instructions:u,2393425374,55.00,,
+24754675,,cache-misses:u,2395956813,55.00,,
+381136752,,L1-dcache-load-misses:u,2395323774,55.00,,
+5577598,,dTLB-load-misses:u,2395196161,55.00,,
+341073259,,ls_any_fills_from_sys.local_l2:u,2396054332,55.00,,
+21814161,,ls_any_fills_from_sys.local_ccx:u,2396954199,55.00,,
+8896,,ls_any_fills_from_sys.near_cache:u,2395589917,55.00,,
+19031058,,ls_any_fills_from_sys.dram_io_all:u,2395231153,55.00,,

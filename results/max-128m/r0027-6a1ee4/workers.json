@@ -1,0 +1,85 @@
+[
+  {
+    "run_id": "r0027-6a1ee4",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 0,
+    "cpu": 8,
+    "cpu_at_end": 8,
+    "medium": "aeron_udp",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495311126,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 55292320,
+        "bytes": 3538708480,
+        "msgs_per_s": 18430800.0,
+        "gb_per_s": 1.17957,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 55292320,
+        "lat_min": 70491610,
+        "lat_mean": 75844500.0,
+        "lat_p50": 75497471,
+        "lat_p90": 81788927,
+        "lat_p99": 81788927,
+        "lat_p999": 82643842,
+        "lat_p9999": 82643842,
+        "lat_max": 82643842
+      }
+    ]
+  },
+  {
+    "run_id": "r0027-6a1ee4",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 0,
+    "cpu": 0,
+    "cpu_at_end": 0,
+    "medium": "aeron_udp",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495309851,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "aeron_max_payload": 8160,
+    "aeron_term_length": 268435456,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 55292204,
+        "bytes": 3538701056,
+        "msgs_per_s": 18430700.0,
+        "gb_per_s": 1.17957,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 334500743
+      }
+    ]
+  }
+]

@@ -1,0 +1,85 @@
+[
+  {
+    "run_id": "r0181-8c7d51",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 0,
+    "cpu": 1,
+    "cpu_at_end": 1,
+    "medium": "aeron_udp",
+    "msg_size": 4096,
+    "rate": 0,
+    "tsc_hz": 2495309851,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 1067952,
+        "bytes": 4374331392,
+        "msgs_per_s": 355984,
+        "gb_per_s": 1.45811,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 1067952,
+        "lat_min": 295865,
+        "lat_mean": 357025,
+        "lat_p50": 360447,
+        "lat_p90": 364543,
+        "lat_p99": 372735,
+        "lat_p999": 389119,
+        "lat_p9999": 454655,
+        "lat_max": 462818
+      }
+    ]
+  },
+  {
+    "run_id": "r0181-8c7d51",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 0,
+    "cpu": 0,
+    "cpu_at_end": 0,
+    "medium": "aeron_udp",
+    "msg_size": 4096,
+    "rate": 0,
+    "tsc_hz": 2495309636,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "aeron_max_payload": 8160,
+    "aeron_term_length": 1048576,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 1067951,
+        "bytes": 4374327296,
+        "msgs_per_s": 355984,
+        "gb_per_s": 1.45811,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 406218659
+      }
+    ]
+  }
+]

@@ -1,0 +1,32 @@
+# Throughput only: every medium as fast as it goes, lossless, with 128 MiB in
+# flight (see fair.toml for what `window` sets). 1 writer x 1 reader.
+#
+# Latency in these runs is mostly queueing (about window / throughput), so read
+# tx / rx, not p50.
+name = "max-128m"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31            # CCD 1; the agent never shares a core with a run
+
+[defaults]
+writers = 1
+readers = 1
+repeats = 3
+duration_s = 3
+warmup_s = 1
+rate = "max"
+policy = "block"
+window = "128m"
+threading = "dedicated"
+idle = "noop"
+mtu = 8192
+
+[matrix]
+medium    = ["shm", "aeron_ipc", "aeron_udp", "uws"]
+msg_size  = [64, 4096]
+placement = ["same_ccd", "cross_ccd"]
+
+[medium.uws]
+ws_batch = [1, 64]

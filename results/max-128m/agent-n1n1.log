@@ -1,0 +1,31 @@
+c3 agent on n1n1:7000 (cpu 31, bin /home/df/projects/c3/build)
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/df/projects/c3/control/c3ctl/__main__.py", line 148, in <module>
+    main()
+    ~~~~^^
+  File "/home/df/projects/c3/control/c3ctl/__main__.py", line 144, in main
+    a.fn(a)
+    ~~~~^^^
+  File "/home/df/projects/c3/control/c3ctl/__main__.py", line 29, in cmd_agent
+    serve(Path(a.bin_dir), Path(a.work_dir), a.port, a.cpu, a.bind)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/df/projects/c3/control/c3ctl/agent.py", line 332, in serve
+    agent.handle(conn)
+    ~~~~~~~~~~~~^^^^^^
+  File "/home/df/projects/c3/control/c3ctl/agent.py", line 311, in handle
+    conn.send({"ok": True, **fn(**req)})
+                             ~~^^^^^^^
+  File "/home/df/projects/c3/control/c3ctl/agent.py", line 244, in cmd_start
+    status[p.name] = p.wait_for("DONE", deadline)
+                     ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/df/projects/c3/control/c3ctl/agent.py", line 86, in wait_for
+    line = self.lines.get(timeout=min(left, 0.5))
+  File "/nix/store/7vmw02fp1847ld2f0a8x80zjh80c8kzb-python3-3.14.7-env/lib/python3.14/queue.py", line 210, in get
+    self.not_empty.wait(remaining)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^
+  File "/nix/store/7vmw02fp1847ld2f0a8x80zjh80c8kzb-python3-3.14.7-env/lib/python3.14/threading.py", line 373, in wait
+    gotit = waiter.acquire(True, timeout)
+KeyboardInterrupt
+c3 agent on n1n1:7000 (cpu 31, bin /home/df/projects/c3/build)

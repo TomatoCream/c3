@@ -1,0 +1,85 @@
+[
+  {
+    "run_id": "r0147-3ec420",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 0,
+    "cpu": 8,
+    "cpu_at_end": 8,
+    "medium": "aeron_ipc",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495310851,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 189797674,
+        "bytes": 12147051136,
+        "msgs_per_s": 63265900.0,
+        "gb_per_s": 4.04902,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 189797674,
+        "lat_min": 10499,
+        "lat_mean": 70642.8,
+        "lat_p50": 70655,
+        "lat_p90": 72703,
+        "lat_p99": 75775,
+        "lat_p999": 78847,
+        "lat_p9999": 87039,
+        "lat_max": 98645
+      }
+    ]
+  },
+  {
+    "run_id": "r0147-3ec420",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 0,
+    "cpu": 0,
+    "cpu_at_end": 0,
+    "medium": "aeron_ipc",
+    "msg_size": 64,
+    "rate": 0,
+    "tsc_hz": 2495309852,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "aeron_max_payload": 8160,
+    "aeron_term_length": 1048576,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "dbc6354-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 189797507,
+        "bytes": 12147040448,
+        "msgs_per_s": 63265800.0,
+        "gb_per_s": 4.04901,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 120299597
+      }
+    ]
+  }
+]
