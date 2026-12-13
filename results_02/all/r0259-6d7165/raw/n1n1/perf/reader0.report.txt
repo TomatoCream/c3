@@ -1,0 +1,49 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 20K of event 'cycles:u'
+# Event count (approx.): 20717676622
+#
+# Overhead  Command    Shared Object         Symbol                                                                                                                                                     
+# ........  .........  ....................  ...........................................................................................................................................................
+#
+    59.99%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run()
+            |
+            ---c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+    37.60%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+            |
+            ---c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+               |          
+               |--36.57%--c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --1.03%--main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     2.37%  c3_worker  [vdso]                [.] __vdso_clock_gettime
+            |
+            ---__vdso_clock_gettime
+               clock_gettime@@GLIBC_2.17
+               c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+
+
+#
+# (Tip: If you prefer Intel style assembly, try: perf annotate -M intel)
+#

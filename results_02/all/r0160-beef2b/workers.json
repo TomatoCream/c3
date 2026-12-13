@@ -1,0 +1,128 @@
+[
+  {
+    "run_id": "r0160-beef2b",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 0,
+    "cpu": 1,
+    "cpu_at_end": 1,
+    "medium": "uws",
+    "msg_size": 1024,
+    "rate": 0,
+    "tsc_hz": 2495310851,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "bc7685f-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 567495,
+        "bytes": 581114880,
+        "msgs_per_s": 189165,
+        "gb_per_s": 0.193705,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 567495,
+        "lat_min": 3666,
+        "lat_mean": 4426.87,
+        "lat_p50": 4351,
+        "lat_p90": 4607,
+        "lat_p99": 5887,
+        "lat_p999": 7103,
+        "lat_p9999": 9983,
+        "lat_max": 62567
+      }
+    ]
+  },
+  {
+    "run_id": "r0160-beef2b",
+    "host": "n1n1",
+    "role": "reader",
+    "id": 1,
+    "cpu": 2,
+    "cpu_at_end": 2,
+    "medium": "uws",
+    "msg_size": 1024,
+    "rate": 0,
+    "tsc_hz": 2495311851,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "bc7685f-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 567494,
+        "bytes": 581113856,
+        "msgs_per_s": 189165,
+        "gb_per_s": 0.193705,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0,
+        "lat_count": 567494,
+        "lat_min": 6241,
+        "lat_mean": 7051.08,
+        "lat_p50": 6975,
+        "lat_p90": 7295,
+        "lat_p99": 8703,
+        "lat_p999": 10367,
+        "lat_p9999": 19967,
+        "lat_max": 95899
+      }
+    ]
+  },
+  {
+    "run_id": "r0160-beef2b",
+    "host": "n1n1",
+    "role": "writer",
+    "id": 0,
+    "cpu": 0,
+    "cpu_at_end": 0,
+    "medium": "uws",
+    "msg_size": 1024,
+    "rate": 0,
+    "tsc_hz": 2495312101,
+    "warmup_ns": 1000000000,
+    "measure_ns": 3000000000,
+    "perf_mode": "counters",
+    "perf_counters_opened": 4,
+    "end_sent": true,
+    "timed_out_streams": [],
+    "build": {
+      "compiler": "Clang 21.1.8",
+      "git_commit": "bc7685f-dirty",
+      "aeron_version": "aeron version=1.44.1 commit=+guilty",
+      "cxx_flags": "-O3 -march=native"
+    },
+    "streams": [
+      {
+        "stream": 0,
+        "msgs": 567494,
+        "bytes": 581113856,
+        "msgs_per_s": 189165,
+        "gb_per_s": 0.193705,
+        "lost": 0,
+        "corrupt": 0,
+        "backpressure": 0
+      }
+    ]
+  }
+]

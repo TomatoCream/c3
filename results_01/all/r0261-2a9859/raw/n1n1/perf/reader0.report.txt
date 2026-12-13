@@ -1,0 +1,110 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 20K of event 'cycles:u'
+# Event count (approx.): 20265220168
+#
+# Overhead  Command    Shared Object         Symbol                                                                                                                                                                                                                                                                                                                                                 
+# ........  .........  ....................  .......................................................................................................................................................................................................................................................................................................................................................
+#
+    81.58%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+            |
+            ---c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}::operator()(unsigned char const*, unsigned long) const
+               |          
+               |--79.39%--aeron_image_poll
+               |          aeron_subscription_poll
+               |          c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --2.19%--aeron_subscription_poll
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     9.23%  c3_worker  libaeron.so           [.] aeron_image_poll
+            |
+            ---aeron_image_poll
+               |          
+                --9.22%--aeron_subscription_poll
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     4.62%  c3_worker  c3_worker             [.] c3::aeron::Subscriber::deliver(void*, unsigned char const*, unsigned long, aeron_header_stct*)
+            |
+            ---c3::aeron::Subscriber::deliver(void*, unsigned char const*, unsigned long, aeron_header_stct*)
+               |          
+               |--3.32%--aeron_subscription_poll
+               |          c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --1.30%--aeron_image_poll
+                          aeron_subscription_poll
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     1.46%  c3_worker  c3_worker             [.] c3::aeron::Subscriber::poll<c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}>(c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}&, int)::{lambda(void*, unsigned char const*, unsigned long)#1}::__invoke(void*, unsigned char const*, unsigned long)
+            |
+            ---c3::aeron::Subscriber::poll<c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}>(c3::(anonymous namespace)::Worker::run_reader()::{lambda(unsigned char const*, unsigned long)#1}&, int)::{lambda(void*, unsigned char const*, unsigned long)#1}::__invoke(void*, unsigned char const*, unsigned long)
+               |          
+                --1.00%--aeron_image_poll
+                          aeron_subscription_poll
+                          c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     1.27%  c3_worker  [vdso]                [.] __vdso_clock_gettime
+            |
+            ---__vdso_clock_gettime
+               |          
+               |--0.73%--clock_gettime@@GLIBC_2.17
+               |          c3::(anonymous namespace)::Worker::run()
+               |          main
+               |          __libc_start_call_main
+               |          __libc_start_main@@GLIBC_2.34
+               |          _start
+               |          
+                --0.54%--c3::(anonymous namespace)::Worker::run()
+                          main
+                          __libc_start_call_main
+                          __libc_start_main@@GLIBC_2.34
+                          _start
+
+     0.87%  c3_worker  c3_worker             [.] c3::(anonymous namespace)::Worker::run()
+            |
+            ---c3::(anonymous namespace)::Worker::run()
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+     0.55%  c3_worker  c3_worker             [.] clock_gettime@plt
+            |
+            ---clock_gettime@plt
+               main
+               __libc_start_call_main
+               __libc_start_main@@GLIBC_2.34
+               _start
+
+
+
+#
+# (Tip: For parallelism histogram, try: perf report --hierarchy --sort latency,parallelism,comm,symbol)
+#

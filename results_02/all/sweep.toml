@@ -1,0 +1,101 @@
+# Everything the single sweeps cover, as one sweep: one block per sweep file,
+# same settings. Runs that two files share (e.g. shm/aeron_ipc 1x1 64 B) run once.
+# control/tests/test_sweep.py checks that this stays the union of those files.
+name = "all"
+
+[topology.hosts.n1n1]
+addr = "127.0.0.1"
+control_port = 7000
+agent_cpu = 31            # CCD 1; the agent never shares a core with a run
+
+# ------------------------------------------------------------- smoke.toml
+[[block]]
+name = "smoke"
+defaults = { duration_s = 1, warmup_s = 0.5, rate = 100000, msg_size = 64 }
+[block.matrix]
+medium  = ["shm", "aeron_ipc", "aeron_udp", "uws"]
+writers = [1]
+readers = [1]
+
+# --------------------------------------------------------- local-2x2.toml
+[[block]]
+name = "local-2x2"
+[block.defaults]
+duration_s = 3
+warmup_s = 1
+repeats = 1
+perf = "counters"
+read_mode = "checksum"
+subscribe = "all"
+[block.matrix]
+medium    = ["shm", "aeron_ipc", "aeron_udp"]
+writers   = [1, 2]
+readers   = [1, 2]
+msg_size  = [64, 4096]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+[block.medium.shm]
+policy     = ["block", "overwrite"]
+ring_slots = 4096
+[block.medium.aeron_ipc]
+threading   = "dedicated"
+idle        = "noop"
+term_length = "16m"
+[block.medium.aeron_udp]
+threading   = "dedicated"
+idle        = "noop"
+term_length = "16m"
+mtu         = 8192
+
+# ----------------------------------------------------------- uws-2x2.toml
+[[block]]
+name = "uws-2x2"
+defaults = { duration_s = 3, warmup_s = 1 }
+[block.matrix]
+medium    = ["uws"]
+writers   = [1, 2]
+readers   = [1, 2]
+msg_size  = [64, 1024]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+[block.medium.uws]
+ws_batch = [1, 64]
+
+# ------------------------------------------------------ shm-chunking.toml
+[[block]]
+name = "shm-chunking"
+defaults = { duration_s = 3, warmup_s = 1, msg_size = 64, writers = 1, readers = 1 }
+[block.matrix]
+medium    = ["shm", "aeron_ipc"]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+[block.medium.shm]
+policy     = "block"
+commit     = ["slot", "batch"]
+batch      = [8, 64]
+slot_align = [32, 64, 128]
+
+# ------------------------------------------------------------ shm-1k.toml
+[[block]]
+name = "shm-1k"
+defaults = { duration_s = 3, warmup_s = 1, msg_size = 1024, writers = 1, readers = 1 }
+[block.matrix]
+medium    = ["shm", "aeron_ipc"]
+rate      = [100000, "max"]
+placement = ["same_ccd", "cross_ccd"]
+[block.medium.shm]
+policy     = "block"
+commit     = ["slot", "batch"]
+batch      = [8, 64]
+slot_align = [64, 1024]
+
+# ---------------------------------------------------- perf-cross-ccd.toml
+[[block]]
+name = "perf-cross-ccd"
+defaults = { duration_s = 3, warmup_s = 1, msg_size = 64, rate = "max", writers = 1, readers = 1 }
+[block.matrix]
+medium    = ["shm", "aeron_ipc"]
+placement = ["same_ccd", "cross_ccd"]
+perf      = ["stat", "record"]
+[block.medium.shm]
+policy = "block"
